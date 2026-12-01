@@ -136,9 +136,36 @@
         }
       }
 
+      function getMetadataName(user) {
+        if (!user) return '';
+        const meta = user.user_metadata || {};
+        const candidate = meta.display_name || meta.full_name || meta.name || meta.username || '';
+        return String(candidate || '').trim();
+      }
+
+      function getProfileRowName(row) {
+        if (!row) return '';
+        const candidate = row.display_name || row.full_name || row.name || row.username || '';
+        return String(candidate || '').trim();
+      }
+
       function memberName(userId) {
         const m = state.members.find((x) => x.user_id === userId);
-        return m ? m.display_name : userId ? 'Mitglied (' + userId.slice(0, 6) + ')' : 'Bandmitglied';
+        if (m && m.display_name && String(m.display_name).trim()) {
+          return String(m.display_name).trim();
+        }
+        const prof = state.profiles.find((x) => x.id === userId || x.user_id === userId);
+        const profName = getProfileRowName(prof);
+        if (profName) return profName;
+
+        if (state.session && state.session.user && state.session.user.id === userId) {
+          const metaName = getMetadataName(state.session.user);
+          if (metaName) return metaName;
+          if (state.session.user.email) {
+            return state.session.user.email.split('@')[0];
+          }
+        }
+        return userId ? 'Mitglied (' + userId.slice(0, 6) + ')' : 'Bandmitglied';
       }
 
       function formatFileTypeLabel(fileType) {
@@ -187,6 +214,7 @@
         membershipChecked: false,
         band: null,
         members: [],
+        profiles: [],
         view: 'songs',
         selectedSongId: null,
         searchQuery: '',
@@ -215,6 +243,10 @@
         // UI
         error: null,
         songModal: null,
+        editingProfileName: false,
+        profileNameInput: '',
+        profileNameSaving: false,
+        profileNameError: null,
         realtimeChannel: null,
       };
 
@@ -250,7 +282,38 @@
           ]);
 
           state.band = bandRes.data || null;
-          state.members = membersRes.data || [];
+          const memberList = membersRes.data && membersRes.data.length > 0 ? membersRes.data : [own];
+          state.members = memberList;
+
+          let profilesList = [];
+          try {
+            const userIds = memberList.map((m) => m.user_id).filter(Boolean);
+            if (userIds.length > 0) {
+              const profRes = await sb.from('profiles').select('*').in('id', userIds);
+              if (!profRes.error && Array.isArray(profRes.data)) {
+                profilesList = profRes.data;
+              }
+            }
+          } catch {}
+          state.profiles = profilesList;
+
+          if ((!own.display_name || !String(own.display_name).trim()) && state.band) {
+            const fallbackName =
+              getProfileRowName(profilesList.find((x) => x.id === userId || x.user_id === userId)) ||
+              getMetadataName(state.session.user);
+            if (fallbackName) {
+              state.members = state.members.map((m) =>
+                m.user_id === userId ? { ...m, display_name: fallbackName } : m
+              );
+              sb.from('band_members')
+                .update({ display_name: fallbackName })
+                .eq('band_id', own.band_id)
+                .eq('user_id', userId)
+                .then(() => {})
+                .catch(() => {});
+            }
+          }
+
           state.membershipChecked = true;
           render();
 
@@ -261,6 +324,49 @@
         } catch {
           state.error = 'Verbindung zu Supabase fehlgeschlagen.';
           state.membershipChecked = true;
+          render();
+        }
+      }
+
+      async function saveProfileName(rawName) {
+        if (!sb || !state.session || !state.band) return;
+        const clean = String(rawName || '').trim();
+        if (!clean) return;
+        state.profileNameSaving = true;
+        state.profileNameError = null;
+        render();
+
+        try {
+          const userId = state.session.user.id;
+          const [authRes, memberRes] = await Promise.all([
+            sb.auth.updateUser({ data: { display_name: clean, full_name: clean } }),
+            sb
+              .from('band_members')
+              .update({ display_name: clean })
+              .eq('band_id', state.band.id)
+              .eq('user_id', userId),
+          ]);
+
+          if (authRes.data && authRes.data.user) {
+            state.session = { ...state.session, user: authRes.data.user };
+          }
+
+          if (memberRes.error && authRes.error) {
+            state.profileNameError = 'Profilname konnte nicht gespeichert werden.';
+            state.profileNameSaving = false;
+            render();
+            return;
+          }
+
+          state.members = state.members.map((m) =>
+            m.user_id === userId ? { ...m, display_name: clean } : m
+          );
+          state.editingProfileName = false;
+          state.profileNameSaving = false;
+          render();
+        } catch {
+          state.profileNameError = 'Fehler beim Speichern des Profilnamens.';
+          state.profileNameSaving = false;
           render();
         }
       }
@@ -1198,6 +1304,14 @@
                   </div>
 
                   <form id="new-comment-form" class="space-y-3 rounded-xl border border-[#F2C879]/30 bg-[#17120E] p-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span class="text-[#D4C4B0]">
+                        Kommentieren als <strong class="font-bold text-[#FFD166]">${escapeHtml(memberName(state.session.user.id))}</strong>
+                      </span>
+                      <button type="button" data-open-profile-edit class="font-medium text-[#D4C4B0] underline decoration-[#F2C879]/40 underline-offset-2 hover:text-[#FFD166]">
+                        Profilname ändern
+                      </button>
+                    </div>
                     <textarea id="comment-body-input" rows="2" required placeholder="Kommentar oder Mix-Feedback..."
                       class="w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3 py-2 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none"></textarea>
                     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1217,7 +1331,7 @@
                             <div class="px-4 py-3.5">
                               <div class="flex items-center justify-between gap-2 text-xs">
                                 <div class="flex flex-wrap items-center gap-2">
-                                  <span class="font-bold text-[#FFF8EE]">${escapeHtml(memberName(c.user_id))}</span>
+                                  <span class="text-sm font-bold text-[#FFF8EE]">${escapeHtml(memberName(c.user_id))}</span>
                                   ${
                                     c.timestamp_seconds !== null
                                       ? `<button type="button" data-seek-sec="${escapeHtml(c.timestamp_seconds)}" class="font-mono-tabular cursor-pointer rounded-md border border-[#FFD166]/60 bg-[#261D14] px-2 py-0.5 font-semibold text-[#FFD166] hover:bg-[#FFD166] hover:text-[#090706]">▶ ${formatTimecode(c.timestamp_seconds)}</button>`
@@ -1272,6 +1386,36 @@
         `;
       }
 
+      function renderProfileModal() {
+        if (!state.editingProfileName) return '';
+        return `
+          <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+            <div class="w-full max-w-sm rounded-xl border border-[#F2C879]/35 bg-[#17120E] p-6 shadow-2xl">
+              <h2 class="font-display text-xl font-bold text-[#FFF8EE]">Profilname festlegen</h2>
+              <p class="mt-1 text-xs text-[#D4C4B0]">Dieser Name wird bei deinen Kommentaren, Songs und Tracks angezeigt.</p>
+              ${
+                state.profileNameError
+                  ? `<div class="mt-3 rounded-lg border border-red-400/50 bg-red-950/60 p-2.5 text-xs text-red-100">${escapeHtml(state.profileNameError)}</div>`
+                  : ''
+              }
+              <form id="profile-modal-form" class="mt-4 space-y-4">
+                <div>
+                  <label class="block text-xs font-semibold text-[#FFF8EE]">Dein Name</label>
+                  <input id="modal-profile-name" type="text" required value="${escapeHtml(state.profileNameInput)}" placeholder="z. B. Julius"
+                    class="mt-1.5 w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3.5 py-2.5 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
+                </div>
+                <div class="flex justify-end gap-2.5">
+                  <button type="button" id="close-profile-modal" class="rounded-lg border border-[#F2C879]/30 px-3.5 py-2 text-xs font-medium text-[#FFF8EE]">Abbrechen</button>
+                  <button type="submit" ${state.profileNameSaving ? 'disabled' : ''} class="rounded-lg bg-[#F07828] px-4 py-2 text-xs font-bold text-[#090706] disabled:opacity-60">
+                    ${state.profileNameSaving ? 'Speichert...' : 'Speichern'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        `;
+      }
+
       function render() {
         const root = document.getElementById('app');
         if (!root) return;
@@ -1305,7 +1449,10 @@
                   ${escapeHtml(state.band.name || 'The Funk Messengers')}
                 </button>
                 <div class="flex items-center gap-3">
-                  <span class="hidden text-xs font-medium text-[#D4C4B0] sm:inline">${escapeHtml(memberName(state.session.user.id))}</span>
+                  <button type="button" data-open-profile-edit title="Profilname ändern"
+                    class="rounded-lg border border-[#F2C879]/25 bg-[#17120E] px-2.5 py-1.5 text-xs font-semibold text-[#FFD166] hover:border-[#FFD166]">
+                    ${escapeHtml(memberName(state.session.user.id))}
+                  </button>
                   <button id="logout-btn" class="rounded-lg border border-[#F2C879]/30 bg-[#17120E] px-3 py-1.5 text-xs font-medium text-[#FFF8EE] hover:border-[#FFD166]">Abmelden</button>
                 </div>
               </div>
@@ -1320,6 +1467,7 @@
             </main>
           </div>
           ${renderSongModal()}
+          ${renderProfileModal()}
         `;
 
         bindEvents();
@@ -1346,6 +1494,38 @@
         if (logoutBtn) {
           logoutBtn.addEventListener('click', async () => {
             if (sb) await sb.auth.signOut();
+          });
+        }
+
+        document.querySelectorAll('[data-open-profile-edit]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.editingProfileName = true;
+            state.profileNameError = null;
+            state.profileNameInput = memberName(state.session.user.id);
+            render();
+            const inp = document.getElementById('modal-profile-name');
+            if (inp) {
+              inp.focus();
+              inp.select();
+            }
+          });
+        });
+
+        const closeProfileModal = document.getElementById('close-profile-modal');
+        if (closeProfileModal) {
+          closeProfileModal.addEventListener('click', () => {
+            state.editingProfileName = false;
+            state.profileNameError = null;
+            render();
+          });
+        }
+
+        const profileModalForm = document.getElementById('profile-modal-form');
+        if (profileModalForm) {
+          profileModalForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const inp = document.getElementById('modal-profile-name');
+            if (inp) await saveProfileName(inp.value);
           });
         }
 
@@ -1721,6 +1901,7 @@
             } else {
               state.band = null;
               state.members = [];
+              state.profiles = [];
               state.songs = [];
               state.membershipChecked = false;
               render();
