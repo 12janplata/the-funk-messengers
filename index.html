@@ -192,6 +192,10 @@
         activeAudioId: null,
         activePlayUrl: null,
         audioError: null,
+        uploadTrackType: 'Master',
+        uploadVersionId: '',
+        uploadingAudio: false,
+        audioUploadStatus: null,
         // UI
         error: null,
         songModal: null,
@@ -367,7 +371,13 @@
         state.structurePattern = parsedStruct.pattern;
         state.structureLegend = parsedStruct.legend;
 
-        const { freshestTrack } = getFreshestVersionAndTrack();
+        const { freshestVer, freshestTrack } = getFreshestVersionAndTrack();
+        if (
+          !state.uploadVersionId ||
+          !state.versions.some((v) => v.id === state.uploadVersionId)
+        ) {
+          state.uploadVersionId = freshestVer ? freshestVer.id : '';
+        }
         if (!state.activeAudioId || !state.audioFiles.some((a) => a.id === state.activeAudioId)) {
           state.activeAudioId = freshestTrack ? freshestTrack.id : null;
         }
@@ -392,10 +402,32 @@
           .on('postgres_changes', { event: '*', schema: 'public', table: 'song_versions' }, () => {
             if (state.view === 'song' && state.selectedSongId) loadSongDetail(state.selectedSongId);
           })
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'audio_files' }, () => {
+            if (state.view === 'song' && state.selectedSongId) loadSongDetail(state.selectedSongId);
+          })
           .on('postgres_changes', { event: '*', schema: 'public', table: 'song_ideas' }, () => {
             if (state.view === 'song' && state.selectedSongId) loadSongDetail(state.selectedSongId);
           })
           .subscribe();
+      }
+
+      function readAudioDuration(file) {
+        return new Promise((resolve) => {
+          const objectUrl = URL.createObjectURL(file);
+          const audio = new Audio();
+          audio.preload = 'metadata';
+          const cleanup = () => URL.revokeObjectURL(objectUrl);
+          audio.onloadedmetadata = () => {
+            const dur = Number.isFinite(audio.duration) ? Math.round(audio.duration) : null;
+            cleanup();
+            resolve(dur);
+          };
+          audio.onerror = () => {
+            cleanup();
+            resolve(null);
+          };
+          audio.src = objectUrl;
+        });
       }
 
       async function requestAudioPlay(audioId) {
@@ -406,20 +438,18 @@
         render();
 
         try {
-          const res = await fetch('/api/audio/play-url', {
+          const res = await fetch('/api/audio', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               Authorization: 'Bearer ' + state.session.access_token,
               'x-supabase-anon-key': SUPABASE_PUBLISHABLE_KEY,
             },
-            body: JSON.stringify({ audioFileId: audioId }),
+            body: JSON.stringify({ action: 'play-url', audioFileId: audioId }),
           });
           const json = await res.json();
           if (!res.ok || !json.playUrl) {
-            state.audioError =
-              json.error ||
-              'Audio-Server-Route (/api/audio/play-url) ist noch nicht eingerichtet. Das ergänzen wir im nächsten Schritt.';
+            state.audioError = json.error || 'Audio konnte nicht geladen werden.';
             render();
             return;
           }
@@ -428,8 +458,165 @@
           const audioEl = document.getElementById('studio-audio-el');
           if (audioEl) audioEl.play().catch(() => {});
         } catch {
-          state.audioError =
-            'Audio-Wiedergabe über Backblaze B2 folgt im nächsten Schritt (Serverless-Funktion noch nicht aktiv).';
+          state.audioError = 'Netzwerkfehler beim Laden der Audio-Wiedergabe.';
+          render();
+        }
+      }
+
+      async function handleAudioDownload(audioId, fileName) {
+        if (!sb || !state.session) return;
+        state.audioError = null;
+        try {
+          const res = await fetch('/api/audio', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer ' + state.session.access_token,
+              'x-supabase-anon-key': SUPABASE_PUBLISHABLE_KEY,
+            },
+            body: JSON.stringify({ action: 'play-url', audioFileId: audioId, download: true }),
+          });
+          const json = await res.json();
+          if (!res.ok || !json.playUrl) {
+            state.audioError = json.error || 'Download-Link konnte nicht erstellt werden.';
+            render();
+            return;
+          }
+          const link = document.createElement('a');
+          link.href = json.playUrl;
+          link.download = fileName || 'audio';
+          link.rel = 'noopener noreferrer';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        } catch {
+          state.audioError = 'Fehler beim Starten des Downloads.';
+          render();
+        }
+      }
+
+      async function handleAudioDelete(audioId) {
+        if (!sb || !state.session || !state.songDetail) return;
+        state.audioError = null;
+        try {
+          const res = await fetch('/api/audio', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer ' + state.session.access_token,
+              'x-supabase-anon-key': SUPABASE_PUBLISHABLE_KEY,
+            },
+            body: JSON.stringify({ action: 'delete', audioFileId: audioId }),
+          });
+          const json = await res.json();
+          if (!res.ok) {
+            state.audioError = json.error || 'Audio-Datei konnte nicht gelöscht werden.';
+            render();
+            return;
+          }
+          if (state.activeAudioId === audioId) {
+            state.activeAudioId = null;
+            state.activePlayUrl = null;
+          }
+          await loadSongDetail(state.songDetail.id);
+          await loadSongs();
+        } catch {
+          state.audioError = 'Netzwerkfehler beim Löschen der Audio-Datei.';
+          render();
+        }
+      }
+
+      async function handleAudioUpload(file) {
+        if (!sb || !state.session || !state.songDetail || !file) return;
+        state.uploadingAudio = true;
+        state.audioUploadStatus = 'Upload wird vorbereitet...';
+        state.audioError = null;
+        render();
+
+        try {
+          const durationSeconds = await readAudioDuration(file);
+          const urlRes = await fetch('/api/audio', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer ' + state.session.access_token,
+              'x-supabase-anon-key': SUPABASE_PUBLISHABLE_KEY,
+            },
+            body: JSON.stringify({
+              action: 'upload-url',
+              songId: state.songDetail.id,
+              fileName: file.name,
+              contentType: file.type || 'audio/mpeg',
+            }),
+          });
+          const urlJson = await urlRes.json();
+          if (!urlRes.ok || !urlJson.uploadUrl) {
+            state.audioUploadStatus =
+              urlJson.error || 'Upload-Link konnte nicht erstellt werden.';
+            state.uploadingAudio = false;
+            render();
+            return;
+          }
+
+          state.audioUploadStatus = 'Datei wird zu Backblaze B2 hochgeladen...';
+          render();
+
+          const putRes = await fetch(urlJson.uploadUrl, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': urlJson.contentType || file.type || 'application/octet-stream',
+            },
+            body: file,
+          });
+          if (!putRes.ok) {
+            state.audioUploadStatus =
+              'Upload zu Backblaze B2 fehlgeschlagen (Status ' +
+              putRes.status +
+              '). Bitte CORS-Regeln im B2-Bucket prüfen.';
+            state.uploadingAudio = false;
+            render();
+            return;
+          }
+
+          const { data: inserted, error: dbErr } = await sb
+            .from('audio_files')
+            .insert({
+              song_id: state.songDetail.id,
+              version_id: state.uploadVersionId || null,
+              file_name: file.name,
+              file_key: urlJson.fileKey,
+              file_type: state.uploadTrackType || 'Master',
+              duration_seconds: durationSeconds,
+              uploaded_by: state.session.user.id,
+            })
+            .select()
+            .single();
+
+          if (dbErr) {
+            state.audioUploadStatus =
+              'Datei hochgeladen, aber Eintrag in Supabase fehlgeschlagen.';
+            state.uploadingAudio = false;
+            render();
+            return;
+          }
+
+          await sb
+            .from('songs')
+            .update({ updated_at: new Date().toISOString() })
+            .eq('id', state.songDetail.id);
+
+          state.audioUploadStatus =
+            '„' + file.name + '“ (' + (state.uploadTrackType || 'Audio') + ') hochgeladen.';
+          state.uploadingAudio = false;
+          await loadSongDetail(state.songDetail.id);
+          await loadSongs();
+          if (inserted && inserted.id) {
+            await requestAudioPlay(inserted.id);
+          }
+        } catch {
+          state.audioUploadStatus =
+            'Upload fehlgeschlagen. Falls Backblaze CORS noch fehlt, richten wir das im nächsten Schritt ein.';
+          state.uploadingAudio = false;
           render();
         }
       }
@@ -657,14 +844,28 @@
         return items
           .map((a) => {
             const isActive = state.activeAudioId === a.id;
+            const ver = state.versions.find((v) => v.id === a.version_id);
             return `
-              <div class="flex items-center justify-between gap-3 px-4 py-3 ${isActive ? 'bg-[#1C1510]' : ''}">
+              <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 ${isActive ? 'bg-[#1C1510]' : ''}">
                 <button data-play-audio="${escapeHtml(a.id)}" class="min-w-0 flex-1 text-left">
                   <p class="truncate text-sm font-medium ${isActive ? 'text-[#E5A93C]' : 'text-[#F5EFE6]'}">▶ ${escapeHtml(a.file_name)}</p>
-                  <p class="text-xs text-[#B0A18E]">${escapeHtml(a.file_type || 'Audio')} ${
-                    a.duration_seconds ? '· ' + formatTimecode(a.duration_seconds) : ''
-                  }</p>
+                  <p class="text-xs text-[#B0A18E]">
+                    ${escapeHtml(a.file_type || 'Audio')}
+                    ${ver ? ' · v' + String(ver.version_number).padStart(2, '0') : ''}
+                    ${a.duration_seconds ? ' · ' + formatTimecode(a.duration_seconds) : ''}
+                    · ${escapeHtml(memberName(a.uploaded_by))}
+                  </p>
                 </button>
+                <div class="flex items-center gap-2">
+                  <button data-download-audio="${escapeHtml(a.id)}" data-file-name="${escapeHtml(a.file_name)}"
+                    class="rounded-md border border-[#E8B972]/20 bg-[#0D0A08] px-2.5 py-1 text-xs text-[#F5EFE6] hover:border-[#E5A93C]">
+                    Download
+                  </button>
+                  <button data-delete-audio="${escapeHtml(a.id)}"
+                    class="rounded-md px-2 py-1 text-xs text-red-300 hover:bg-red-500/10">
+                    Löschen
+                  </button>
+                </div>
               </div>
             `;
           })
@@ -774,13 +975,21 @@
                     ${
                       activeAudio
                         ? escapeHtml(activeAudio.file_type || 'Audio') + ' · ' + escapeHtml(memberName(activeAudio.uploaded_by))
-                        : 'Audio-Upload über Backblaze B2 richten wir im nächsten Schritt ein.'
+                        : 'Lade unten einen Master-Mix, eine Pilotspur oder einen Take hoch.'
                     }
                   </p>
                 </div>
-                <button id="capture-player-time" class="rounded-lg border border-[#E5A93C]/40 bg-[#0D0A08]/80 px-3.5 py-2 text-xs font-medium text-[#E5A93C]">
-                  Aktuelle Zeit in Kommentar übernehmen
-                </button>
+                <div class="flex flex-wrap items-center gap-2">
+                  ${
+                    activeAudio
+                      ? `<button data-play-audio="${escapeHtml(activeAudio.id)}" class="rounded-lg bg-[#E06D22] px-3.5 py-2 text-xs font-semibold text-[#0D0A08] hover:bg-[#EA7D35]">Abspielen</button>
+                         <button data-download-audio="${escapeHtml(activeAudio.id)}" data-file-name="${escapeHtml(activeAudio.file_name)}" class="rounded-lg border border-[#E8B972]/25 bg-[#0D0A08]/80 px-3 py-2 text-xs font-medium text-[#F5EFE6] hover:border-[#E5A93C]">Download</button>`
+                      : ''
+                  }
+                  <button id="capture-player-time" class="rounded-lg border border-[#E5A93C]/40 bg-[#0D0A08]/80 px-3.5 py-2 text-xs font-medium text-[#E5A93C]">
+                    Aktuelle Zeit in Kommentar übernehmen
+                  </button>
+                </div>
               </div>
               ${
                 state.audioError
@@ -855,15 +1064,65 @@
                         : ''
                     }
                   </div>
+
+                  <div class="space-y-3 rounded-xl border border-[#E8B972]/15 bg-[#15100C] p-4">
+                    <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div>
+                        <label class="mb-1 block text-[11px] font-medium text-[#B0A18E]">Spur-Kategorie</label>
+                        <select id="upload-track-type" class="w-full rounded-lg border border-[#E8B972]/20 bg-[#0D0A08] px-3 py-2 text-xs text-[#F5EFE6]">
+                          ${['Master', 'Pilotspur', 'Alternativer Take', 'Demo', 'Stem']
+                            .map(
+                              (t) =>
+                                `<option value="${t}" ${state.uploadTrackType === t ? 'selected' : ''}>${t}</option>`
+                            )
+                            .join('')}
+                        </select>
+                      </div>
+                      <div>
+                        <label class="mb-1 block text-[11px] font-medium text-[#B0A18E]">Version (optional)</label>
+                        <select id="upload-version-id" class="w-full rounded-lg border border-[#E8B972]/20 bg-[#0D0A08] px-3 py-2 text-xs text-[#F5EFE6]">
+                          <option value="">Ohne feste Version</option>
+                          ${state.versions
+                            .map(
+                              (v) =>
+                                `<option value="${escapeHtml(v.id)}" ${
+                                  state.uploadVersionId === v.id ? 'selected' : ''
+                                }>v${String(v.version_number).padStart(2, '0')} · ${escapeHtml(v.label)}</option>`
+                            )
+                            .join('')}
+                        </select>
+                      </div>
+                    </div>
+                    <input id="audio-file-input" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac,.aiff" class="hidden" />
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <span class="text-xs text-[#7E6E5D]">MP3, WAV, M4A, FLAC, AIFF, OGG</span>
+                      <button id="trigger-audio-upload" type="button" ${state.uploadingAudio ? 'disabled' : ''}
+                        class="rounded-lg bg-[#E06D22] px-4 py-2 text-xs font-semibold text-[#0D0A08] hover:bg-[#EA7D35] disabled:opacity-60">
+                        ${state.uploadingAudio ? 'Lädt hoch...' : 'Audio-Datei auswählen & hochladen'}
+                      </button>
+                    </div>
+                    ${
+                      state.audioUploadStatus
+                        ? `<p class="rounded-lg border border-[#E5A93C]/25 bg-[#0D0A08] px-3 py-2 text-xs text-[#F5EFE6]">${escapeHtml(state.audioUploadStatus)}</p>`
+                        : ''
+                    }
+                  </div>
+
                   <div class="divide-y divide-[#E8B972]/10 overflow-hidden rounded-xl border border-[#E8B972]/15 bg-[#15100C]">
                     ${renderAudioListHtml(mainMixTracks, 'Noch keine Master-Mixe oder Stems hinterlegt.')}
                   </div>
                 </section>
 
                 <section class="space-y-4">
-                  <div>
-                    <h2 class="font-display text-xl font-semibold text-[#F5EFE6]">Pilotspuren</h2>
-                    <p class="text-xs text-[#B0A18E]">Orientierungsspuren, Click-Tracks und Guides für Overdubs</p>
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <h2 class="font-display text-xl font-semibold text-[#F5EFE6]">Pilotspuren</h2>
+                      <p class="text-xs text-[#B0A18E]">Orientierungsspuren, Click-Tracks und Guides für Overdubs</p>
+                    </div>
+                    <button type="button" data-quick-upload="Pilotspur" ${state.uploadingAudio ? 'disabled' : ''}
+                      class="whitespace-nowrap rounded-lg border border-[#E8B972]/20 bg-[#15100C] px-3 py-1.5 text-xs font-medium text-[#E5A93C] hover:border-[#E5A93C] disabled:opacity-60">
+                      + Pilotspur
+                    </button>
                   </div>
                   <div class="divide-y divide-[#E8B972]/10 overflow-hidden rounded-xl border border-[#E8B972]/15 bg-[#15100C]">
                     ${renderAudioListHtml(pilotTracks, 'Noch keine Pilotspuren hochgeladen.')}
@@ -874,9 +1133,15 @@
               <!-- Rechte Spalte: Alternative Takes & Ideen + Kommentare -->
               <div class="space-y-8 lg:col-span-6">
                 <section class="space-y-4">
-                  <div>
-                    <h2 class="font-display text-xl font-semibold text-[#F5EFE6]">Alternative Takes &amp; Ideen</h2>
-                    <p class="text-xs text-[#B0A18E]">Alternative Audio-Takes, Demos, Groove-Varianten und Text-Ideen</p>
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <h2 class="font-display text-xl font-semibold text-[#F5EFE6]">Alternative Takes &amp; Ideen</h2>
+                      <p class="text-xs text-[#B0A18E]">Alternative Audio-Takes, Demos, Groove-Varianten und Text-Ideen</p>
+                    </div>
+                    <button type="button" data-quick-upload="Alternativer Take" ${state.uploadingAudio ? 'disabled' : ''}
+                      class="whitespace-nowrap rounded-lg border border-[#E8B972]/20 bg-[#15100C] px-3 py-1.5 text-xs font-medium text-[#E5A93C] hover:border-[#E5A93C] disabled:opacity-60">
+                      + Take hochladen
+                    </button>
                   </div>
 
                   ${
@@ -1351,6 +1616,60 @@
 
         document.querySelectorAll('[data-play-audio]').forEach((btn) => {
           btn.addEventListener('click', () => requestAudioPlay(btn.getAttribute('data-play-audio')));
+        });
+
+        document.querySelectorAll('[data-download-audio]').forEach((btn) => {
+          btn.addEventListener('click', () =>
+            handleAudioDownload(
+              btn.getAttribute('data-download-audio'),
+              btn.getAttribute('data-file-name')
+            )
+          );
+        });
+
+        document.querySelectorAll('[data-delete-audio]').forEach((btn) => {
+          btn.addEventListener('click', () =>
+            handleAudioDelete(btn.getAttribute('data-delete-audio'))
+          );
+        });
+
+        const uploadTypeEl = document.getElementById('upload-track-type');
+        if (uploadTypeEl) {
+          uploadTypeEl.addEventListener('change', (e) => {
+            state.uploadTrackType = e.target.value;
+          });
+        }
+
+        const uploadVerEl = document.getElementById('upload-version-id');
+        if (uploadVerEl) {
+          uploadVerEl.addEventListener('change', (e) => {
+            state.uploadVersionId = e.target.value;
+          });
+        }
+
+        const audioFileInput = document.getElementById('audio-file-input');
+        if (audioFileInput) {
+          audioFileInput.addEventListener('change', (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (file) handleAudioUpload(file);
+          });
+        }
+
+        const triggerUploadBtn = document.getElementById('trigger-audio-upload');
+        if (triggerUploadBtn) {
+          triggerUploadBtn.addEventListener('click', () => {
+            const input = document.getElementById('audio-file-input');
+            if (input) input.click();
+          });
+        }
+
+        document.querySelectorAll('[data-quick-upload]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.uploadTrackType = btn.getAttribute('data-quick-upload') || 'Master';
+            render();
+            const input = document.getElementById('audio-file-input');
+            if (input) input.click();
+          });
         });
 
         const captureBtn = document.getElementById('capture-player-time');
