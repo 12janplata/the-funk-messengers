@@ -535,24 +535,48 @@
 
         try {
           const durationSeconds = await readAudioDuration(file);
-          const urlRes = await fetch('/api/audio', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: 'Bearer ' + state.session.access_token,
-              'x-supabase-anon-key': SUPABASE_PUBLISHABLE_KEY,
-            },
-            body: JSON.stringify({
-              action: 'upload-url',
-              songId: state.songDetail.id,
-              fileName: file.name,
-              contentType: file.type || 'audio/mpeg',
-            }),
-          });
-          const urlJson = await urlRes.json();
-          if (!urlRes.ok || !urlJson.uploadUrl) {
+          let urlRes;
+          let urlText = '';
+          let urlJson = null;
+          try {
+            urlRes = await fetch('/api/audio', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: 'Bearer ' + state.session.access_token,
+                'x-supabase-anon-key': SUPABASE_PUBLISHABLE_KEY,
+              },
+              body: JSON.stringify({
+                action: 'upload-url',
+                songId: state.songDetail.id,
+                fileName: file.name,
+                contentType: file.type || 'audio/mpeg',
+              }),
+            });
+            urlText = await urlRes.text();
+            urlJson = JSON.parse(urlText);
+          } catch {
             state.audioUploadStatus =
-              urlJson.error || 'Upload-Link konnte nicht erstellt werden.';
+              'Server-Route /api/audio hat nicht als JSON geantwortet (Status ' +
+              (urlRes ? urlRes.status : 'Netzwerkfehler') +
+              ').';
+            state.uploadingAudio = false;
+            render();
+            return;
+          }
+
+          if (!urlRes.ok || !urlJson || !urlJson.uploadUrl) {
+            state.audioUploadStatus =
+              (urlJson && urlJson.error) ||
+              'Server-Fehler (' + urlRes.status + '): Upload-Link konnte nicht erstellt werden.';
+            state.uploadingAudio = false;
+            render();
+            return;
+          }
+
+          if (urlJson.corsMissingPut) {
+            state.audioUploadStatus =
+              'Backblaze CORS blockiert noch den Upload (s3_put fehlt). Wir richten gleich den All-Bucket-Key ein.';
             state.uploadingAudio = false;
             render();
             return;
@@ -561,18 +585,38 @@
           state.audioUploadStatus = 'Datei wird zu Backblaze B2 hochgeladen...';
           render();
 
-          const putRes = await fetch(urlJson.uploadUrl, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': urlJson.contentType || file.type || 'application/octet-stream',
-            },
-            body: file,
-          });
+          let putRes;
+          try {
+            putRes = await fetch(urlJson.uploadUrl, {
+              method: 'PUT',
+              headers: {
+                'Content-Type': urlJson.contentType || file.type || 'application/octet-stream',
+              },
+              body: file,
+            });
+          } catch (putErr) {
+            let host = 'Backblaze B2';
+            try {
+              host = new URL(urlJson.uploadUrl).hostname;
+            } catch {}
+            state.audioUploadStatus =
+              'Upload zu ' +
+              host +
+              ' vom Browser blockiert (CORS für PUT fehlt oder Verbindung blockiert: ' +
+              (putErr && putErr.message ? putErr.message : 'Fehler') +
+              ').';
+            state.uploadingAudio = false;
+            render();
+            return;
+          }
+
           if (!putRes.ok) {
+            const errTxt = await putRes.text().catch(() => '');
             state.audioUploadStatus =
               'Upload zu Backblaze B2 fehlgeschlagen (Status ' +
               putRes.status +
-              '). Bitte CORS-Regeln im B2-Bucket prüfen.';
+              (errTxt ? ': ' + errTxt.slice(0, 140) : '') +
+              ').';
             state.uploadingAudio = false;
             render();
             return;
@@ -594,7 +638,8 @@
 
           if (dbErr) {
             state.audioUploadStatus =
-              'Datei hochgeladen, aber Eintrag in Supabase fehlgeschlagen.';
+              'Datei hochgeladen, aber Eintrag in Supabase fehlgeschlagen: ' +
+              (dbErr.message || 'DB-Fehler');
             state.uploadingAudio = false;
             render();
             return;
@@ -613,9 +658,10 @@
           if (inserted && inserted.id) {
             await requestAudioPlay(inserted.id);
           }
-        } catch {
+        } catch (err) {
           state.audioUploadStatus =
-            'Upload fehlgeschlagen. Falls Backblaze CORS noch fehlt, richten wir das im nächsten Schritt ein.';
+            'Unerwarteter Fehler beim Upload: ' +
+            (err && err.message ? err.message : 'Unbekannt');
           state.uploadingAudio = false;
           render();
         }
