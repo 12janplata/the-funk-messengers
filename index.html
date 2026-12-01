@@ -242,6 +242,8 @@
         renameAudioValue: '',
         // UI
         error: null,
+        loginMode: 'name',
+        loginLoading: false,
         songModal: null,
         editingProfileName: false,
         profileNameInput: '',
@@ -800,13 +802,64 @@
         }
       }
 
+      async function handleNameLogin(rawName) {
+        if (!sb) return;
+        const name = String(rawName || '').trim();
+        if (!name) return;
+        state.loginLoading = true;
+        state.error = null;
+        render();
+
+        try {
+          const res = await fetch('/api/audio', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-supabase-anon-key': SUPABASE_PUBLISHABLE_KEY,
+            },
+            body: JSON.stringify({ action: 'name-login', name }),
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok || !json.tokenHash) {
+            state.error = json.error || 'Anmeldung mit Namen fehlgeschlagen.';
+            state.loginLoading = false;
+            render();
+            return;
+          }
+
+          const { error } = await sb.auth.verifyOtp({
+            token_hash: json.tokenHash,
+            type: json.type || 'magiclink',
+          });
+          if (error) {
+            state.error = 'Anmeldung fehlgeschlagen: ' + (error.message || 'Unbekannt');
+            state.loginLoading = false;
+            render();
+            return;
+          }
+
+          state.loginLoading = false;
+        } catch {
+          state.error = 'Netzwerkfehler bei der Anmeldung.';
+          state.loginLoading = false;
+          render();
+        }
+      }
+
       function renderLogin() {
+        const quickNames = ['Jan', 'Darius', 'Ben', 'Julius'];
         return `
           <div class="flex min-h-screen items-center justify-center p-6">
             <div class="w-full max-w-md rounded-xl border border-[#F2C879]/35 bg-[#17120E] p-8 shadow-2xl">
               <p class="font-mono-tabular text-xs font-semibold uppercase tracking-wider text-[#FFD166]">Digitales Band-Studio</p>
               <h1 class="mt-2 font-display text-3xl font-bold text-[#FFF8EE]">The Funk Messengers</h1>
-              <p class="mt-2 text-sm text-[#D4C4B0]">Geschlossener Bereich für eingeladene Bandmitglieder.</p>
+              <p class="mt-2 text-sm text-[#D4C4B0]">
+                ${
+                  state.loginMode === 'name'
+                    ? 'Tippe einfach auf deinen Namen oder gib ihn ein.'
+                    : 'Mit E-Mail-Adresse und Passwort anmelden.'
+                }
+              </p>
 
               ${
                 state.error
@@ -814,22 +867,63 @@
                   : ''
               }
 
-              <form id="login-form" class="mt-6 space-y-4">
-                <div>
-                  <label class="block text-xs font-semibold text-[#FFF8EE]">E-Mail-Adresse</label>
-                  <input id="login-email" type="email" required placeholder="name@band.de"
-                    class="mt-1.5 w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3.5 py-2.5 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
-                </div>
-                <div>
-                  <label class="block text-xs font-semibold text-[#FFF8EE]">Passwort</label>
-                  <input id="login-password" type="password" required placeholder="••••••••"
-                    class="mt-1.5 w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3.5 py-2.5 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
-                </div>
-                <button type="submit"
-                  class="w-full rounded-lg bg-[#F07828] px-4 py-2.5 text-sm font-bold text-[#090706] hover:bg-[#FF8E42]">
-                  Im Studio anmelden
+              ${
+                state.loginMode === 'name'
+                  ? `<div class="mt-6 space-y-5">
+                      <div class="grid grid-cols-2 gap-2.5">
+                        ${quickNames
+                          .map(
+                            (n) => `
+                          <button type="button" data-quick-name="${escapeHtml(n)}" ${state.loginLoading ? 'disabled' : ''}
+                            class="rounded-xl border border-[#F2C879]/35 bg-[#0B0807] px-4 py-3.5 text-base font-bold text-[#FFF8EE] transition-colors hover:border-[#FFD166] hover:bg-[#231B15] hover:text-[#FFD166] disabled:opacity-50">
+                            ${escapeHtml(n)}
+                          </button>
+                        `
+                          )
+                          .join('')}
+                      </div>
+
+                      <form id="name-login-form" class="space-y-3 border-t border-[#F2C879]/20 pt-5">
+                        <div>
+                          <label class="block text-xs font-semibold text-[#D4C4B0]">Oder Namen eingeben</label>
+                          <div class="mt-1.5 flex gap-2">
+                            <input id="login-name-input" type="text" required placeholder="Dein Name..."
+                              class="min-w-0 flex-1 rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3.5 py-2.5 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
+                            <button type="submit" ${state.loginLoading ? 'disabled' : ''}
+                              class="whitespace-nowrap rounded-lg bg-[#F07828] px-4 py-2.5 text-sm font-bold text-[#090706] hover:bg-[#FF8E42] disabled:opacity-60">
+                              ${state.loginLoading ? 'Lädt...' : 'Rein'}
+                            </button>
+                          </div>
+                        </div>
+                      </form>
+                    </div>`
+                  : `<form id="login-form" class="mt-6 space-y-4">
+                      <div>
+                        <label class="block text-xs font-semibold text-[#FFF8EE]">E-Mail-Adresse</label>
+                        <input id="login-email" type="email" required placeholder="name@band.de"
+                          class="mt-1.5 w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3.5 py-2.5 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
+                      </div>
+                      <div>
+                        <label class="block text-xs font-semibold text-[#FFF8EE]">Passwort</label>
+                        <input id="login-password" type="password" required placeholder="••••••••"
+                          class="mt-1.5 w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3.5 py-2.5 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
+                      </div>
+                      <button type="submit"
+                        class="w-full rounded-lg bg-[#F07828] px-4 py-2.5 text-sm font-bold text-[#090706] hover:bg-[#FF8E42]">
+                        Im Studio anmelden
+                      </button>
+                    </form>`
+              }
+
+              <div class="mt-6 border-t border-[#F2C879]/15 pt-4 text-center">
+                <button id="toggle-login-mode" type="button" class="text-xs font-medium text-[#A89680] hover:text-[#FFD166]">
+                  ${
+                    state.loginMode === 'name'
+                      ? 'Stattdessen mit E-Mail & Passwort anmelden'
+                      : 'Zurück zur schnellen Namens-Anmeldung'
+                  }
                 </button>
-              </form>
+              </div>
             </div>
           </div>
         `;
@@ -1474,6 +1568,30 @@
       }
 
       function bindEvents() {
+        document.querySelectorAll('[data-quick-name]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            handleNameLogin(btn.getAttribute('data-quick-name'));
+          });
+        });
+
+        const nameLoginForm = document.getElementById('name-login-form');
+        if (nameLoginForm) {
+          nameLoginForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const inp = document.getElementById('login-name-input');
+            if (inp) handleNameLogin(inp.value);
+          });
+        }
+
+        const toggleLoginMode = document.getElementById('toggle-login-mode');
+        if (toggleLoginMode) {
+          toggleLoginMode.addEventListener('click', () => {
+            state.loginMode = state.loginMode === 'name' ? 'email' : 'name';
+            state.error = null;
+            render();
+          });
+        }
+
         const loginForm = document.getElementById('login-form');
         if (loginForm) {
           loginForm.addEventListener('submit', async (e) => {
