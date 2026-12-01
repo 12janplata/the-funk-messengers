@@ -366,6 +366,188 @@ async function verifyUserAndRls(req) {
   return { supabaseUrl, anonKey, token, user };
 }
 
+const ALLOWED_DEFAULT_NAMES = ['Jan', 'Darius', 'Ben', 'Julius'];
+
+async function handleNameLogin(req, res, body) {
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const supabaseUrl =
+    process.env.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    'https://jwsofkeavisjoarplpmc.supabase.co';
+
+  if (!serviceKey) {
+    return res.status(503).json({
+      code: 'SERVICE_ROLE_MISSING',
+      error:
+        'In Vercel fehlt noch die Umgebungsvariable SUPABASE_SERVICE_ROLE_KEY für den Namens-Login.',
+    });
+  }
+
+  const rawName = String(body.name || '').trim();
+  if (!rawName || rawName.length < 2 || rawName.length > 40) {
+    return res.status(400).json({ error: 'Bitte gib deinen Namen ein.' });
+  }
+
+  const normalized = rawName.toLowerCase();
+  const adminHeaders = {
+    apikey: serviceKey,
+    'Content-Type': 'application/json',
+  };
+  if (!serviceKey.startsWith('sb_secret_')) {
+    adminHeaders.Authorization = `Bearer ${serviceKey}`;
+  }
+
+  const [membersRes, bandsRes] = await Promise.all([
+    fetch(`${supabaseUrl}/rest/v1/band_members?select=band_id,user_id,display_name,role`, {
+      headers: adminHeaders,
+    }),
+    fetch(`${supabaseUrl}/rest/v1/bands?select=id,name&limit=1`, {
+      headers: adminHeaders,
+    }),
+  ]);
+
+  if (!membersRes.ok || !bandsRes.ok) {
+    return res.status(500).json({ error: 'Band-Daten konnten nicht geladen werden.' });
+  }
+
+  const members = (await membersRes.json()) || [];
+  const bands = (await bandsRes.json()) || [];
+  const band = Array.isArray(bands) ? bands[0] : null;
+  if (!band || !band.id) {
+    return res.status(500).json({ error: 'Keine Band in der Datenbank gefunden.' });
+  }
+
+  const envNames = (process.env.BAND_MEMBER_NAMES || '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const allowedList = envNames.length > 0 ? envNames : ALLOWED_DEFAULT_NAMES;
+
+  const existingMember = members.find(
+    (m) => m.display_name && String(m.display_name).trim().toLowerCase() === normalized
+  );
+  const allowedMatch = allowedList.find((n) => n.toLowerCase() === normalized);
+
+  if (!existingMember && !allowedMatch) {
+    return res.status(403).json({
+      error: `Name „${rawName}“ ist für diese Band nicht freigeschaltet.`,
+    });
+  }
+
+  const canonicalName = existingMember
+    ? String(existingMember.display_name).trim()
+    : allowedMatch;
+
+  let userEmail = null;
+  let userId = existingMember ? existingMember.user_id : null;
+
+  if (userId) {
+    const uRes = await fetch(`${supabaseUrl}/auth/v1/admin/users/${userId}`, {
+      headers: adminHeaders,
+    });
+    if (uRes.ok) {
+      const uJson = await uRes.json();
+      if (uJson && uJson.email) {
+        userEmail = uJson.email;
+      }
+    }
+  }
+
+  if (!userEmail) {
+    const slug = canonicalName.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!slug) {
+      return res.status(400).json({ error: 'Ungültiger Name.' });
+    }
+    const syntheticEmail = `${slug}@thefunkmessengers.de`;
+
+    const createRes = await fetch(`${supabaseUrl}/auth/v1/admin/users`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        email: syntheticEmail,
+        email_confirm: true,
+        user_metadata: { display_name: canonicalName },
+      }),
+    });
+
+    if (createRes.ok) {
+      const created = await createRes.json();
+      userId = created.id;
+      userEmail = created.email || syntheticEmail;
+    } else {
+      const listRes = await fetch(`${supabaseUrl}/auth/v1/admin/users?page=1&per_page=100`, {
+        headers: adminHeaders,
+      });
+      if (listRes.ok) {
+        const listJson = await listRes.json();
+        const users = Array.isArray(listJson.users) ? listJson.users : [];
+        const found = users.find((u) => u.email && u.email.toLowerCase() === syntheticEmail);
+        if (found) {
+          userId = found.id;
+          userEmail = found.email;
+        }
+      }
+    }
+
+    if (!userId || !userEmail) {
+      return res.status(500).json({ error: 'Band-Account konnte nicht angelegt werden.' });
+    }
+
+    const alreadyInBand = members.some((m) => m.band_id === band.id && m.user_id === userId);
+    if (!alreadyInBand) {
+      const insRes = await fetch(`${supabaseUrl}/rest/v1/band_members`, {
+        method: 'POST',
+        headers: {
+          ...adminHeaders,
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify({
+          band_id: band.id,
+          user_id: userId,
+          display_name: canonicalName,
+          role: 'member',
+        }),
+      });
+      if (!insRes.ok) {
+        const errTxt = await insRes.text().catch(() => '');
+        return res.status(500).json({
+          error: 'Mitglied konnte nicht eingetragen werden: ' + errTxt.slice(0, 120),
+        });
+      }
+    }
+  }
+
+  const linkRes = await fetch(`${supabaseUrl}/auth/v1/admin/generate_link`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({
+      type: 'magiclink',
+      email: userEmail,
+    }),
+  });
+
+  if (!linkRes.ok) {
+    const errTxt = await linkRes.text().catch(() => '');
+    return res.status(500).json({
+      error: 'Login-Token konnte nicht erstellt werden: ' + errTxt.slice(0, 120),
+    });
+  }
+
+  const linkJson = await linkRes.json();
+  const tokenHash =
+    linkJson.hashed_token || (linkJson.properties && linkJson.properties.hashed_token);
+
+  if (!tokenHash) {
+    return res.status(500).json({ error: 'Login-Token fehlt in Supabase-Antwort.' });
+  }
+
+  return res.status(200).json({
+    tokenHash,
+    type: 'magiclink',
+    displayName: canonicalName,
+  });
+}
+
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
@@ -379,6 +561,10 @@ module.exports = async function handler(req, res) {
   }
 
   try {
+    if (body.action === 'name-login') {
+      return await handleNameLogin(req, res, body);
+    }
+
     const auth = await verifyUserAndRls(req);
     if (auth.error) {
       return res.status(auth.status).json({ error: auth.error });
