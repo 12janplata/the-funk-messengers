@@ -141,6 +141,14 @@
         return m ? m.display_name : userId ? 'Mitglied (' + userId.slice(0, 6) + ')' : 'Bandmitglied';
       }
 
+      function formatFileTypeLabel(fileType) {
+        if (fileType === 'mix') return 'Mix / Master';
+        if (fileType === 'stem') return 'Stem';
+        if (fileType === 'reference') return 'Pilotspur';
+        if (fileType === 'demo') return 'Alternativer Take / Demo';
+        return fileType || 'Audio';
+      }
+
       function parseStructureFromIdeas(ideas) {
         const row = ideas.find((i) => i.title === SONG_STRUCTURE_TITLE);
         if (!row || !row.description) {
@@ -192,7 +200,7 @@
         activeAudioId: null,
         activePlayUrl: null,
         audioError: null,
-        uploadTrackType: 'Master',
+        uploadTrackType: 'mix',
         uploadVersionId: '',
         uploadingAudio: false,
         audioUploadStatus: null,
@@ -308,7 +316,12 @@
         let freshestTrack = null;
         if (freshestVer) {
           freshestTrack =
-            state.audioFiles.find((a) => a.version_id === freshestVer.id && a.file_type !== 'Pilotspur') ||
+            state.audioFiles.find(
+              (a) =>
+                a.version_id === freshestVer.id &&
+                a.file_type !== 'reference' &&
+                a.file_type !== 'Pilotspur'
+            ) ||
             state.audioFiles.find((a) => a.version_id === freshestVer.id) ||
             null;
         }
@@ -629,7 +642,7 @@
               version_id: state.uploadVersionId || null,
               file_name: file.name,
               file_key: urlJson.fileKey,
-              file_type: state.uploadTrackType || 'Master',
+              file_type: state.uploadTrackType || 'mix',
               duration_seconds: durationSeconds,
               uploaded_by: state.session.user.id,
             })
@@ -651,7 +664,7 @@
             .eq('id', state.songDetail.id);
 
           state.audioUploadStatus =
-            '„' + file.name + '“ (' + (state.uploadTrackType || 'Audio') + ') hochgeladen.';
+            '„' + file.name + '“ (' + formatFileTypeLabel(state.uploadTrackType || 'mix') + ') hochgeladen.';
           state.uploadingAudio = false;
           await loadSongDetail(state.songDetail.id);
           await loadSongs();
@@ -896,7 +909,7 @@
                 <button data-play-audio="${escapeHtml(a.id)}" class="min-w-0 flex-1 text-left">
                   <p class="truncate text-sm font-medium ${isActive ? 'text-[#E5A93C]' : 'text-[#F5EFE6]'}">▶ ${escapeHtml(a.file_name)}</p>
                   <p class="text-xs text-[#B0A18E]">
-                    ${escapeHtml(a.file_type || 'Audio')}
+                    ${escapeHtml(formatFileTypeLabel(a.file_type))}
                     ${ver ? ' · v' + String(ver.version_number).padStart(2, '0') : ''}
                     ${a.duration_seconds ? ' · ' + formatTimecode(a.duration_seconds) : ''}
                     · ${escapeHtml(memberName(a.uploaded_by))}
@@ -926,13 +939,20 @@
         const activeAudio = state.audioFiles.find((a) => a.id === state.activeAudioId) || freshestTrack || null;
         const isPlayingFreshest = Boolean(activeAudio && freshestTrack && activeAudio.id === freshestTrack.id);
 
-        const pilotTracks = state.audioFiles.filter((a) => a.file_type === 'Pilotspur');
+        const pilotTracks = state.audioFiles.filter(
+          (a) => a.file_type === 'reference' || a.file_type === 'Pilotspur'
+        );
         const altTracks = state.audioFiles.filter(
-          (a) => a.file_type === 'Alternativer Take' || a.file_type === 'Demo'
+          (a) =>
+            a.file_type === 'demo' ||
+            a.file_type === 'Alternativer Take' ||
+            a.file_type === 'Demo'
         );
         const mainMixTracks = state.audioFiles.filter(
           (a) =>
+            a.file_type !== 'reference' &&
             a.file_type !== 'Pilotspur' &&
+            a.file_type !== 'demo' &&
             a.file_type !== 'Alternativer Take' &&
             a.file_type !== 'Demo' &&
             (state.selectedVersionFilter === 'all' || a.version_id === state.selectedVersionFilter)
@@ -1020,7 +1040,7 @@
                   <p class="text-xs text-[#B0A18E]">
                     ${
                       activeAudio
-                        ? escapeHtml(activeAudio.file_type || 'Audio') + ' · ' + escapeHtml(memberName(activeAudio.uploaded_by))
+                        ? escapeHtml(formatFileTypeLabel(activeAudio.file_type)) + ' · ' + escapeHtml(memberName(activeAudio.uploaded_by))
                         : 'Lade unten einen Master-Mix, eine Pilotspur oder einen Take hoch.'
                     }
                   </p>
@@ -1116,10 +1136,15 @@
                       <div>
                         <label class="mb-1 block text-[11px] font-medium text-[#B0A18E]">Spur-Kategorie</label>
                         <select id="upload-track-type" class="w-full rounded-lg border border-[#E8B972]/20 bg-[#0D0A08] px-3 py-2 text-xs text-[#F5EFE6]">
-                          ${['Master', 'Pilotspur', 'Alternativer Take', 'Demo', 'Stem']
+                          ${[
+                            { value: 'mix', label: 'Mix / Master' },
+                            { value: 'reference', label: 'Pilotspur / Referenz' },
+                            { value: 'demo', label: 'Alternativer Take / Demo' },
+                            { value: 'stem', label: 'Stem / Einzelspur' },
+                          ]
                             .map(
                               (t) =>
-                                `<option value="${t}" ${state.uploadTrackType === t ? 'selected' : ''}>${t}</option>`
+                                `<option value="${t.value}" ${state.uploadTrackType === t.value ? 'selected' : ''}>${t.label}</option>`
                             )
                             .join('')}
                         </select>
@@ -1165,7 +1190,7 @@
                       <h2 class="font-display text-xl font-semibold text-[#F5EFE6]">Pilotspuren</h2>
                       <p class="text-xs text-[#B0A18E]">Orientierungsspuren, Click-Tracks und Guides für Overdubs</p>
                     </div>
-                    <button type="button" data-quick-upload="Pilotspur" ${state.uploadingAudio ? 'disabled' : ''}
+                    <button type="button" data-quick-upload="reference" ${state.uploadingAudio ? 'disabled' : ''}
                       class="whitespace-nowrap rounded-lg border border-[#E8B972]/20 bg-[#15100C] px-3 py-1.5 text-xs font-medium text-[#E5A93C] hover:border-[#E5A93C] disabled:opacity-60">
                       + Pilotspur
                     </button>
@@ -1184,7 +1209,7 @@
                       <h2 class="font-display text-xl font-semibold text-[#F5EFE6]">Alternative Takes &amp; Ideen</h2>
                       <p class="text-xs text-[#B0A18E]">Alternative Audio-Takes, Demos, Groove-Varianten und Text-Ideen</p>
                     </div>
-                    <button type="button" data-quick-upload="Alternativer Take" ${state.uploadingAudio ? 'disabled' : ''}
+                    <button type="button" data-quick-upload="demo" ${state.uploadingAudio ? 'disabled' : ''}
                       class="whitespace-nowrap rounded-lg border border-[#E8B972]/20 bg-[#15100C] px-3 py-1.5 text-xs font-medium text-[#E5A93C] hover:border-[#E5A93C] disabled:opacity-60">
                       + Take hochladen
                     </button>
