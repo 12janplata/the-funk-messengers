@@ -148,20 +148,82 @@
     </div>
   </div>
 
-  <script>
-    const SUPABASE_URL =
-      "https://jwsofkeavisjoarplpmc.supabase.co";
+  
+<script>
+  const SUPABASE_URL = "https://jwsofkeavisjoarplpmc.supabase.co";
+  const SUPABASE_KEY = "sb_publishable_-mtKPPhsO__K3XhLBnXPVA_xnGpNa8h";
 
-    const SUPABASE_KEY =
-      "sb_publishable_-mtKPPhsO__K3XhLBnXPVA_xnGpNa8h";
+  const client = window.supabase.createClient(
+    SUPABASE_URL,
+    SUPABASE_KEY
+  );
 
-    const supabase = window.supabase.createClient(
-      SUPABASE_URL,
-      SUPABASE_KEY
-    );
+  const loginCard = document.querySelector(".login");
+  const message = document.getElementById("message");
+
+  function showStudio(user) {
+    loginCard.innerHTML = `
+      <div style="font-size:42px;color:#dba75e;margin-bottom:15px;">✺</div>
+
+      <h1 style="color:#e9bd79;font-family:Georgia,serif;">
+        The Funk Messengers
+      </h1>
+
+      <p style="color:#b9a58d;margin:15px 0 30px;">
+        Willkommen im Band Studio!
+      </p>
+
+      <div style="
+        background:#17120f;
+        border:1px solid #67503a;
+        border-radius:10px;
+        padding:25px;
+        margin-bottom:20px;
+      ">
+        <h2 style="color:#e9bd79;margin-bottom:15px;">
+          Deine Songs
+        </h2>
+        <p style="color:#b9a58d;">
+          Dein Studio ist jetzt verbunden.
+        </p>
+        <p style="color:#8d7964;font-size:12px;margin-top:12px;">
+          Die Songverwaltung verbinden wir im nächsten Schritt.
+        </p>
+      </div>
+
+      <p style="color:#8d7964;font-size:12px;margin-bottom:20px;">
+        Angemeldet als: ${user.email}
+      </p>
+
+      <button id="logoutButton">LOG OUT</button>
+    `;
+
+    document.getElementById("logoutButton")
+      .addEventListener("click", async () => {
+        const { error } = await client.auth.signOut();
+
+        if (error) {
+          alert("Abmeldung fehlgeschlagen: " + error.message);
+        } else {
+          location.reload();
+        }
+      });
+  }
+
+  async function initializeApp() {
+    const { data, error } = await client.auth.getSession();
+
+    if (error) {
+      message.textContent = "Verbindungsfehler: " + error.message;
+      return;
+    }
+
+    if (data.session) {
+      showStudio(data.session.user);
+      return;
+    }
 
     const form = document.getElementById("loginForm");
-    const message = document.getElementById("message");
     const button = document.getElementById("loginButton");
 
     form.addEventListener("submit", async function(event) {
@@ -174,33 +236,25 @@
       button.textContent = "CONNECTING...";
       message.textContent = "Verbindung wird hergestellt ...";
 
-      try {
-        const { data, error } =
-          await supabase.auth.signInWithPassword({
-            email: email,
-            password: password
-          });
+      const { data, error } = await client.auth.signInWithPassword({
+        email: email,
+        password: password
+      });
 
-        if (error) {
-          throw error;
-        }
-
-        message.textContent =
-          "Erfolgreich angemeldet! Willkommen im Studio.";
-
-        button.textContent = "CONNECTED";
-
-        console.log("Angemeldeter Benutzer:", data.user);
-
-      } catch (error) {
-        message.textContent =
-          "Login fehlgeschlagen: " + error.message;
-
+      if (error) {
+        message.textContent = "Login fehlgeschlagen: " + error.message;
         button.disabled = false;
         button.textContent = "ENTER THE STUDIO";
+        return;
       }
+
+      showStudio(data.user);
     });
-  </script>
+  }
+
+  initializeApp();
+</script>
+
 
 </body>
 </html>
