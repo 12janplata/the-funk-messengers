@@ -6,131 +6,201 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>The Funk Messengers</title>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
   <style>
-    body {
+    * {
+      box-sizing: border-box;
       margin: 0;
+      padding: 0;
+    }
+
+    body {
       min-height: 100vh;
       display: flex;
-      align-items: center;
       justify-content: center;
-      background: #171713;
-      color: #f4edda;
+      align-items: center;
+      background: radial-gradient(ellipse at top, #49301e, #17120f 65%);
       font-family: Arial, sans-serif;
+      color: #f5e8cf;
+      padding: 20px;
     }
 
     .login {
-      width: 320px;
-      padding: 35px;
-      background: #24241e;
-      border: 1px solid #494431;
-      border-radius: 14px;
+      width: 100%;
+      max-width: 420px;
+      padding: 45px 35px;
+      background: rgba(35, 27, 22, 0.95);
+      border: 1px solid #9b7144;
+      border-radius: 18px;
       text-align: center;
+      box-shadow: 0 15px 60px #0009;
+    }
+
+    .symbol {
+      font-size: 42px;
+      color: #dba75e;
+      margin-bottom: 15px;
     }
 
     h1 {
-      color: #e5b85c;
-      margin-bottom: 8px;
+      font-family: Georgia, serif;
+      font-size: 30px;
+      color: #e9bd79;
+      margin-bottom: 10px;
     }
 
-    p {
-      color: #b8b19e;
-    }
-
-    input, button {
-      box-sizing: border-box;
-      width: 100%;
-      padding: 13px;
-      margin-top: 14px;
-      border-radius: 7px;
-      font-size: 15px;
+    .subtitle {
+      color: #b9a58d;
+      font-size: 12px;
+      letter-spacing: 4px;
+      margin-bottom: 35px;
     }
 
     input {
-      background: #171713;
+      width: 100%;
+      padding: 15px;
+      margin-bottom: 15px;
+      border: 1px solid #67503a;
+      border-radius: 8px;
+      background: #17120f;
       color: white;
-      border: 1px solid #625a43;
+      font-size: 15px;
+      outline: none;
+    }
+
+    input:focus {
+      border-color: #dba75e;
     }
 
     button {
-      background: #d7a747;
-      color: #171713;
+      width: 100%;
+      padding: 15px;
       border: none;
+      border-radius: 8px;
+      background: #c58b48;
+      color: #21160e;
+      font-size: 15px;
       font-weight: bold;
       cursor: pointer;
     }
 
     button:hover {
-      background: #edc36e;
+      background: #e2b875;
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: wait;
     }
 
     #message {
       margin-top: 18px;
-      font-size: 14px;
-      overflow-wrap: anywhere;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #e9bd79;
+    }
+
+    .footer {
+      margin-top: 30px;
+      font-size: 11px;
+      color: #8d7964;
+      letter-spacing: 2px;
     }
   </style>
 </head>
 
 <body>
+
   <div class="login">
+    <div class="symbol">✺</div>
+
     <h1>The Funk Messengers</h1>
-    <p>Your band's creative space.</p>
+
+    <div class="subtitle">DIGITAL BAND STUDIO</div>
 
     <form id="loginForm">
-      <input id="email" type="email"
-        placeholder="E-Mail" required>
+      <input
+        id="email"
+        type="email"
+        placeholder="E-Mail-Adresse"
+        autocomplete="email"
+        required
+      >
 
-      <input id="password" type="password"
-        placeholder="Password" required>
+      <input
+        id="password"
+        type="password"
+        placeholder="Passwort"
+        autocomplete="current-password"
+        required
+      >
 
-      <button type="submit">Log in</button>
+      <button id="loginButton" type="submit">
+        ENTER THE STUDIO
+      </button>
     </form>
 
     <div id="message"></div>
+
+    <div class="footer">
+      MUSIC · SOUL · CONNECTION
+    </div>
   </div>
 
-  <script type="module">
-    import { createClient } from
-      "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+  <script>
+    const SUPABASE_URL =
+      "https://jwsofkeavisjoarplpmc.supabase.co";
 
-    const supabase = createClient(
-      "https://jwsofkeavisjoarplpmc.supabase.co",
-      "sb_publishable_-mtKPPhsO__K3XhLBnXPVA_xnGpNa8h"
+    const SUPABASE_KEY =
+      "sb_publishable_-mtKPPhsO__K3XhLBnXPVA_xnGpNa8h";
+
+    const supabase = window.supabase.createClient(
+      SUPABASE_URL,
+      SUPABASE_KEY
     );
 
     const form = document.getElementById("loginForm");
     const message = document.getElementById("message");
+    const button = document.getElementById("loginButton");
 
-    form.addEventListener("submit", async (event) => {
+    form.addEventListener("submit", async function(event) {
       event.preventDefault();
 
-      message.textContent = "Logging in...";
-
-      const email = document.getElementById("email").value;
+      const email = document.getElementById("email").value.trim();
       const password = document.getElementById("password").value;
 
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email,
-        password
-      });
+      button.disabled = true;
+      button.textContent = "CONNECTING...";
+      message.textContent = "Verbindung wird hergestellt ...";
 
-      if (error) {
-        message.textContent = "Login failed: " + error.message;
-        return;
+      try {
+        const { data, error } =
+          await supabase.auth.signInWithPassword({
+            email: email,
+            password: password
+          });
+
+        if (error) {
+          throw error;
+        }
+
+        message.textContent =
+          "Erfolgreich angemeldet! Willkommen im Studio.";
+
+        button.textContent = "CONNECTED";
+
+        console.log("Angemeldeter Benutzer:", data.user);
+
+      } catch (error) {
+        message.textContent =
+          "Login fehlgeschlagen: " + error.message;
+
+        button.disabled = false;
+        button.textContent = "ENTER THE STUDIO";
       }
-
-      message.textContent = "Login successful! Welcome to the band.";
-
-      form.innerHTML = `
-        <p>You're logged in!</p>
-        <button id="logoutButton">Log out</button>
-      `;
-
-      document.getElementById("logoutButton").addEventListener("click", async () => {
-        await supabase.auth.signOut();
-        location.reload();
-      });
     });
   </script>
+
 </body>
 </html>
