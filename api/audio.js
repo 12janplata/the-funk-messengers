@@ -58,8 +58,13 @@ function getB2Config() {
     return null;
   }
 
+  let host = parsed.hostname;
+  if (host.toLowerCase().startsWith(bucket.toLowerCase() + '.')) {
+    host = host.slice(bucket.length + 1);
+  }
+
   if (!region) {
-    const match = parsed.hostname.match(/^s3\.([a-z0-9-]+)\.backblazeb2\.com$/i);
+    const match = host.match(/^s3\.([a-z0-9-]+)\.backblazeb2\.com$/i);
     region = match ? match[1] : 'us-west-004';
   }
 
@@ -67,7 +72,7 @@ function getB2Config() {
     keyId,
     appKey,
     bucket,
-    host: parsed.hostname,
+    host,
     region,
   };
 }
@@ -195,6 +200,110 @@ async function deleteB2Object({ host, region, bucket, key, keyId, appKey }) {
   });
 }
 
+let b2CorsVerified = false;
+
+async function ensureB2Cors(b2) {
+  if (b2CorsVerified) return { corsReady: true };
+  try {
+    const basicAuth = Buffer.from(`${b2.keyId}:${b2.appKey}`).toString('base64');
+    const authRes = await fetch('https://api.backblazeb2.com/b2api/v2/b2_authorize_account', {
+      headers: { Authorization: `Basic ${basicAuth}` },
+    });
+    if (!authRes.ok) {
+      return { corsReady: false, authStatus: authRes.status };
+    }
+    const authJson = await authRes.json();
+    const caps =
+      authJson.allowed && Array.isArray(authJson.allowed.capabilities)
+        ? authJson.allowed.capabilities
+        : [];
+
+    const listBody = { accountId: authJson.accountId };
+    if (authJson.allowed && authJson.allowed.bucketId) {
+      listBody.bucketId = authJson.allowed.bucketId;
+    } else {
+      listBody.bucketName = b2.bucket;
+    }
+
+    const listRes = await fetch(`${authJson.apiUrl}/b2api/v2/b2_list_buckets`, {
+      method: 'POST',
+      headers: {
+        Authorization: authJson.authorizationToken,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(listBody),
+    });
+    if (!listRes.ok) {
+      return { corsReady: false };
+    }
+    const listJson = await listRes.json();
+    const buckets = Array.isArray(listJson.buckets) ? listJson.buckets : [];
+    const bucket = buckets.find((x) => x.bucketName === b2.bucket) || buckets[0];
+    if (!bucket) {
+      return { corsReady: false };
+    }
+
+    const rules = Array.isArray(bucket.corsRules) ? bucket.corsRules : [];
+    const hasS3Put = rules.some(
+      (r) =>
+        Array.isArray(r.allowedOperations) &&
+        r.allowedOperations.includes('s3_put') &&
+        r.allowedOperations.includes('s3_get') &&
+        Array.isArray(r.allowedHeaders) &&
+        (r.allowedHeaders.includes('*') ||
+          r.allowedHeaders.some((h) => String(h).toLowerCase() === 'content-type'))
+    );
+
+    if (hasS3Put) {
+      b2CorsVerified = true;
+      return { corsReady: true };
+    }
+
+    if (!caps.includes('writeBuckets')) {
+      return { corsReady: false, corsMissingPut: true };
+    }
+
+    const updateRes = await fetch(`${authJson.apiUrl}/b2api/v2/b2_update_bucket`, {
+      method: 'POST',
+      headers: {
+        Authorization: authJson.authorizationToken,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        accountId: authJson.accountId,
+        bucketId: bucket.bucketId,
+        bucketType: bucket.bucketType,
+        ifRevisionIs: bucket.revision,
+        corsRules: [
+          {
+            corsRuleName: 'studioBrowserAudio',
+            allowedOrigins: ['*'],
+            allowedOperations: [
+              's3_put',
+              's3_get',
+              's3_head',
+              's3_delete',
+              'b2_download_file_by_name',
+              'b2_upload_file',
+            ],
+            allowedHeaders: ['*'],
+            exposeHeaders: ['ETag'],
+            maxAgeSeconds: 3600,
+          },
+        ],
+      }),
+    });
+
+    if (updateRes.ok) {
+      b2CorsVerified = true;
+      return { corsReady: true, updated: true };
+    }
+    return { corsReady: false, corsMissingPut: true };
+  } catch {
+    return { corsReady: false };
+  }
+}
+
 function isValidUuid(value) {
   return (
     typeof value === 'string' &&
@@ -269,151 +378,159 @@ module.exports = async function handler(req, res) {
     return res.status(400).json({ error: 'Ungültiges JSON.' });
   }
 
-  const auth = await verifyUserAndRls(req);
-  if (auth.error) {
-    return res.status(auth.status).json({ error: auth.error });
-  }
-
-  const b2 = getB2Config();
-  if (!b2) {
-    return res.status(503).json({
-      code: 'B2_NOT_CONFIGURED',
-      error:
-        'Backblaze B2 Umgebungsvariablen fehlen in Vercel (B2_KEY_ID, B2_APPLICATION_KEY, B2_ENDPOINT, B2_BUCKET_NAME).',
-    });
-  }
-
-  const headers = {
-    apikey: auth.anonKey,
-    Authorization: `Bearer ${auth.token}`,
-    'Content-Type': 'application/json',
-  };
-
-  const action = body.action;
-
-  if (action === 'upload-url') {
-    const { songId, fileName, contentType } = body;
-    if (!isValidUuid(songId)) {
-      return res.status(400).json({ error: 'Ungültige Song-ID.' });
+  try {
+    const auth = await verifyUserAndRls(req);
+    if (auth.error) {
+      return res.status(auth.status).json({ error: auth.error });
     }
-    const safeName = sanitizeFileName(fileName);
-    if (!safeName) {
-      return res.status(400).json({
-        error: 'Nicht unterstütztes Audioformat. Erlaubt sind MP3, WAV, M4A, AAC, OGG, FLAC, AIFF.',
+
+    const b2 = getB2Config();
+    if (!b2) {
+      return res.status(503).json({
+        code: 'B2_NOT_CONFIGURED',
+        error:
+          'Backblaze B2 Umgebungsvariablen fehlen oder sind ungültig in Vercel (B2_KEY_ID, B2_APPLICATION_KEY, B2_ENDPOINT, B2_BUCKET_NAME).',
       });
     }
 
-    const songRes = await fetch(
-      `${auth.supabaseUrl}/rest/v1/songs?id=eq.${songId}&select=id,band_id`,
-      { headers }
-    );
-    const songs = await songRes.json();
-    const song = Array.isArray(songs) ? songs[0] : null;
-    if (!song) {
-      return res.status(403).json({ error: 'Kein Zugriff auf diesen Song.' });
-    }
+    const headers = {
+      apikey: auth.anonKey,
+      Authorization: `Bearer ${auth.token}`,
+      'Content-Type': 'application/json',
+    };
 
-    const memRes = await fetch(
-      `${auth.supabaseUrl}/rest/v1/band_members?band_id=eq.${song.band_id}&user_id=eq.${auth.user.id}&select=band_id`,
-      { headers }
-    );
-    const mems = await memRes.json();
-    if (!Array.isArray(mems) || mems.length === 0) {
-      return res.status(403).json({ error: 'Nur Bandmitglieder dürfen Dateien hochladen.' });
-    }
+    const action = body.action;
 
-    const fileKey = `bands/${song.band_id}/songs/${song.id}/${crypto.randomUUID()}-${safeName}`;
-    const uploadUrl = presignB2Url({
-      method: 'PUT',
-      host: b2.host,
-      region: b2.region,
-      bucket: b2.bucket,
-      key: fileKey,
-      keyId: b2.keyId,
-      appKey: b2.appKey,
-      expiresIn: 300,
-    });
-
-    return res.status(200).json({
-      uploadUrl,
-      fileKey,
-      contentType:
-        typeof contentType === 'string' && contentType.startsWith('audio/')
-          ? contentType
-          : 'application/octet-stream',
-    });
-  }
-
-  if (action === 'play-url') {
-    const { audioFileId } = body;
-    if (!isValidUuid(audioFileId)) {
-      return res.status(400).json({ error: 'Ungültige Audio-ID.' });
-    }
-
-    const audioRes = await fetch(
-      `${auth.supabaseUrl}/rest/v1/audio_files?id=eq.${audioFileId}&select=id,file_key,file_name`,
-      { headers }
-    );
-    const rows = await audioRes.json();
-    const row = Array.isArray(rows) ? rows[0] : null;
-    if (!row || !row.file_key || !row.file_key.startsWith('bands/') || row.file_key.includes('..')) {
-      return res.status(403).json({ error: 'Audio-Datei nicht gefunden oder kein Zugriff.' });
-    }
-
-    const playUrl = presignB2Url({
-      method: 'GET',
-      host: b2.host,
-      region: b2.region,
-      bucket: b2.bucket,
-      key: row.file_key,
-      keyId: b2.keyId,
-      appKey: b2.appKey,
-      expiresIn: 900,
-      downloadFileName: body.download ? row.file_name : null,
-    });
-
-    return res.status(200).json({ playUrl, expiresIn: 900 });
-  }
-
-  if (action === 'delete') {
-    const { audioFileId } = body;
-    if (!isValidUuid(audioFileId)) {
-      return res.status(400).json({ error: 'Ungültige Audio-ID.' });
-    }
-
-    const audioRes = await fetch(
-      `${auth.supabaseUrl}/rest/v1/audio_files?id=eq.${audioFileId}&select=id,file_key`,
-      { headers }
-    );
-    const rows = await audioRes.json();
-    const row = Array.isArray(rows) ? rows[0] : null;
-    if (!row) {
-      return res.status(403).json({ error: 'Audio-Datei nicht gefunden oder kein Zugriff.' });
-    }
-
-    if (row.file_key && row.file_key.startsWith('bands/') && !row.file_key.includes('..')) {
-      try {
-        await deleteB2Object({
-          host: b2.host,
-          region: b2.region,
-          bucket: b2.bucket,
-          key: row.file_key,
-          keyId: b2.keyId,
-          appKey: b2.appKey,
-        });
-      } catch (err) {
-        console.error('B2 delete error:', err);
+    if (action === 'upload-url') {
+      const { songId, fileName, contentType } = body;
+      if (!isValidUuid(songId)) {
+        return res.status(400).json({ error: 'Ungültige Song-ID.' });
       }
+      const safeName = sanitizeFileName(fileName);
+      if (!safeName) {
+        return res.status(400).json({
+          error: 'Nicht unterstütztes Audioformat. Erlaubt sind MP3, WAV, M4A, AAC, OGG, FLAC, AIFF.',
+        });
+      }
+
+      const songRes = await fetch(
+        `${auth.supabaseUrl}/rest/v1/songs?id=eq.${songId}&select=id,band_id`,
+        { headers }
+      );
+      const songs = await songRes.json();
+      const song = Array.isArray(songs) ? songs[0] : null;
+      if (!song) {
+        return res.status(403).json({ error: 'Kein Zugriff auf diesen Song.' });
+      }
+
+      const memRes = await fetch(
+        `${auth.supabaseUrl}/rest/v1/band_members?band_id=eq.${song.band_id}&user_id=eq.${auth.user.id}&select=band_id`,
+        { headers }
+      );
+      const mems = await memRes.json();
+      if (!Array.isArray(mems) || mems.length === 0) {
+        return res.status(403).json({ error: 'Nur Bandmitglieder dürfen Dateien hochladen.' });
+      }
+
+      const corsStatus = await ensureB2Cors(b2);
+
+      const fileKey = `bands/${song.band_id}/songs/${song.id}/${crypto.randomUUID()}-${safeName}`;
+      const uploadUrl = presignB2Url({
+        method: 'PUT',
+        host: b2.host,
+        region: b2.region,
+        bucket: b2.bucket,
+        key: fileKey,
+        keyId: b2.keyId,
+        appKey: b2.appKey,
+        expiresIn: 300,
+      });
+
+      return res.status(200).json({
+        uploadUrl,
+        fileKey,
+        corsMissingPut: Boolean(corsStatus && corsStatus.corsMissingPut),
+        contentType:
+          typeof contentType === 'string' && contentType.startsWith('audio/')
+            ? contentType
+            : 'application/octet-stream',
+      });
     }
 
-    await fetch(`${auth.supabaseUrl}/rest/v1/audio_files?id=eq.${audioFileId}`, {
-      method: 'DELETE',
-      headers,
+    if (action === 'play-url') {
+      const { audioFileId } = body;
+      if (!isValidUuid(audioFileId)) {
+        return res.status(400).json({ error: 'Ungültige Audio-ID.' });
+      }
+
+      const audioRes = await fetch(
+        `${auth.supabaseUrl}/rest/v1/audio_files?id=eq.${audioFileId}&select=id,file_key,file_name`,
+        { headers }
+      );
+      const rows = await audioRes.json();
+      const row = Array.isArray(rows) ? rows[0] : null;
+      if (!row || !row.file_key || !row.file_key.startsWith('bands/') || row.file_key.includes('..')) {
+        return res.status(403).json({ error: 'Audio-Datei nicht gefunden oder kein Zugriff.' });
+      }
+
+      const playUrl = presignB2Url({
+        method: 'GET',
+        host: b2.host,
+        region: b2.region,
+        bucket: b2.bucket,
+        key: row.file_key,
+        keyId: b2.keyId,
+        appKey: b2.appKey,
+        expiresIn: 900,
+        downloadFileName: body.download ? row.file_name : null,
+      });
+
+      return res.status(200).json({ playUrl, expiresIn: 900 });
+    }
+
+    if (action === 'delete') {
+      const { audioFileId } = body;
+      if (!isValidUuid(audioFileId)) {
+        return res.status(400).json({ error: 'Ungültige Audio-ID.' });
+      }
+
+      const audioRes = await fetch(
+        `${auth.supabaseUrl}/rest/v1/audio_files?id=eq.${audioFileId}&select=id,file_key`,
+        { headers }
+      );
+      const rows = await audioRes.json();
+      const row = Array.isArray(rows) ? rows[0] : null;
+      if (!row) {
+        return res.status(403).json({ error: 'Audio-Datei nicht gefunden oder kein Zugriff.' });
+      }
+
+      if (row.file_key && row.file_key.startsWith('bands/') && !row.file_key.includes('..')) {
+        try {
+          await deleteB2Object({
+            host: b2.host,
+            region: b2.region,
+            bucket: b2.bucket,
+            key: row.file_key,
+            keyId: b2.keyId,
+            appKey: b2.appKey,
+          });
+        } catch (err) {
+          console.error('B2 delete error:', err);
+        }
+      }
+
+      await fetch(`${auth.supabaseUrl}/rest/v1/audio_files?id=eq.${audioFileId}`, {
+        method: 'DELETE',
+        headers,
+      });
+
+      return res.status(200).json({ deleted: true });
+    }
+
+    return res.status(400).json({ error: 'Unbekannte Aktion.' });
+  } catch (err) {
+    return res.status(500).json({
+      error: 'Serverfehler in /api/audio: ' + (err && err.message ? err.message : 'Unbekannt'),
     });
-
-    return res.status(200).json({ deleted: true });
   }
-
-  return res.status(400).json({ error: 'Unbekannte Aktion.' });
 };
-
