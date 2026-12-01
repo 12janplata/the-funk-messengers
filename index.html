@@ -1,260 +1,29 @@
-
-<!DOCTYPE html>
-<html lang="de">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>The Funk Messengers</title>
-
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-
-  <style>
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    body {
-      min-height: 100vh;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      background: radial-gradient(ellipse at top, #49301e, #17120f 65%);
-      font-family: Arial, sans-serif;
-      color: #f5e8cf;
-      padding: 20px;
-    }
-
-    .login {
-      width: 100%;
-      max-width: 420px;
-      padding: 45px 35px;
-      background: rgba(35, 27, 22, 0.95);
-      border: 1px solid #9b7144;
-      border-radius: 18px;
-      text-align: center;
-      box-shadow: 0 15px 60px #0009;
-    }
-
-    .symbol {
-      font-size: 42px;
-      color: #dba75e;
-      margin-bottom: 15px;
-    }
-
-    h1 {
-      font-family: Georgia, serif;
-      font-size: 30px;
-      color: #e9bd79;
-      margin-bottom: 10px;
-    }
-
-    .subtitle {
-      color: #b9a58d;
-      font-size: 12px;
-      letter-spacing: 4px;
-      margin-bottom: 35px;
-    }
-
-    input {
-      width: 100%;
-      padding: 15px;
-      margin-bottom: 15px;
-      border: 1px solid #67503a;
-      border-radius: 8px;
-      background: #17120f;
-      color: white;
-      font-size: 15px;
-      outline: none;
-    }
-
-    input:focus {
-      border-color: #dba75e;
-    }
-
-    button {
-      width: 100%;
-      padding: 15px;
-      border: none;
-      border-radius: 8px;
-      background: #c58b48;
-      color: #21160e;
-      font-size: 15px;
-      font-weight: bold;
-      cursor: pointer;
-    }
-
-    button:hover {
-      background: #e2b875;
-    }
-
-    button:disabled {
-      opacity: 0.6;
-      cursor: wait;
-    }
-
-    #message {
-      margin-top: 18px;
-      font-size: 13px;
-      line-height: 1.5;
-      color: #e9bd79;
-    }
-
-    .footer {
-      margin-top: 30px;
-      font-size: 11px;
-      color: #8d7964;
-      letter-spacing: 2px;
-    }
-  </style>
-</head>
-
-<body>
-
-  <div class="login">
-    <div class="symbol">✺</div>
-
-    <h1>The Funk Messengers</h1>
-
-    <div class="subtitle">DIGITAL BAND STUDIO</div>
-
-    <form id="loginForm">
-      <input
-        id="email"
-        type="email"
-        placeholder="E-Mail-Adresse"
-        autocomplete="email"
-        required
-      >
-
-      <input
-        id="password"
-        type="password"
-        placeholder="Passwort"
-        autocomplete="current-password"
-        required
-      >
-
-      <button id="loginButton" type="submit">
-        ENTER THE STUDIO
-      </button>
-    </form>
-
-    <div id="message"></div>
-
-    <div class="footer">
-      MUSIC · SOUL · CONNECTION
-    </div>
-  </div>
-
-  
-<script>
-  const SUPABASE_URL = "https://jwsofkeavisjoarplpmc.supabase.co";
-  const SUPABASE_KEY = "sb_publishable_-mtKPPhsO__K3XhLBnXPVA_xnGpNa8h";
-
-  const client = window.supabase.createClient(
-    SUPABASE_URL,
-    SUPABASE_KEY
-  );
-
-  const loginCard = document.querySelector(".login");
-  const message = document.getElementById("message");
-
-  function showStudio(user) {
-    loginCard.innerHTML = `
-      <div style="font-size:42px;color:#dba75e;margin-bottom:15px;">✺</div>
-
-      <h1 style="color:#e9bd79;font-family:Georgia,serif;">
-        The Funk Messengers
-      </h1>
-
-      <p style="color:#b9a58d;margin:15px 0 30px;">
-        Willkommen im Band Studio!
-      </p>
-
-      <div style="
-        background:#17120f;
-        border:1px solid #67503a;
-        border-radius:10px;
-        padding:25px;
-        margin-bottom:20px;
-      ">
-        <h2 style="color:#e9bd79;margin-bottom:15px;">
-          Deine Songs
-        </h2>
-        <p style="color:#b9a58d;">
-          Dein Studio ist jetzt verbunden.
-        </p>
-        <p style="color:#8d7964;font-size:12px;margin-top:12px;">
-          Die Songverwaltung verbinden wir im nächsten Schritt.
-        </p>
-      </div>
-
-      <p style="color:#8d7964;font-size:12px;margin-bottom:20px;">
-        Angemeldet als: ${user.email}
-      </p>
-
-      <button id="logoutButton">LOG OUT</button>
-    `;
-
-    document.getElementById("logoutButton")
-      .addEventListener("click", async () => {
-        const { error } = await client.auth.signOut();
-
-        if (error) {
-          alert("Abmeldung fehlgeschlagen: " + error.message);
-        } else {
-          location.reload();
-        }
-      });
-  }
-
-  async function initializeApp() {
-    const { data, error } = await client.auth.getSession();
-
-    if (error) {
-      message.textContent = "Verbindungsfehler: " + error.message;
-      return;
-    }
-
-    if (data.session) {
-      showStudio(data.session.user);
-      return;
-    }
-
-    const form = document.getElementById("loginForm");
-    const button = document.getElementById("loginButton");
-
-    form.addEventListener("submit", async function(event) {
-      event.preventDefault();
-
-      const email = document.getElementById("email").value.trim();
-      const password = document.getElementById("password").value;
-
-      button.disabled = true;
-      button.textContent = "CONNECTING...";
-      message.textContent = "Verbindung wird hergestellt ...";
-
-      const { data, error } = await client.auth.signInWithPassword({
-        email: email,
-        password: password
-      });
-
-      if (error) {
-        message.textContent = "Login fehlgeschlagen: " + error.message;
-        button.disabled = false;
-        button.textContent = "ENTER THE STUDIO";
-        return;
-      }
-
-      showStudio(data.user);
-    });
-  }
-
-  initializeApp();
-</script>
-
-
-</body>
+<!doctype html>
+<html lang="de" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>The Funk Messengers — Digital Band Studio</title>
+    <meta
+      name="description"
+      content="Digitales Band-Studio für Songs, Demos, Audio-Tracks, Kommentare, Ideen und Band-Kommunikation."
+    />
+    <meta property="og:title" content="The Funk Messengers — Digital Band Studio" />
+    <meta
+      property="og:description"
+      content="Digitales Band-Studio für Songs, Demos, Audio-Tracks, Kommentare, Ideen und Band-Kommunikation."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#0D0A08] text-[#F5EFE6] antialiased selection:bg-[#E06D22]/30 selection:text-[#F5EFE6]">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>
