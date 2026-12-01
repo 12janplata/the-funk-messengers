@@ -1,0 +1,140 @@
+
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>The Funk Messengers</title>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background:
+        radial-gradient(ellipse at top, #49301e 0%, #17120f 65%);
+      font-family: Arial, sans-serif;
+      color: #f5e8cf;
+      padding: 20px;
+    }
+
+    .login {
+      width: 100%;
+      max-width: 420px;
+      padding: 45px 35px;
+      background: rgba(35, 27, 22, 0.95);
+      border: 1px solid #9b7144;
+      border-radius: 18px;
+      text-align: center;
+      box-shadow: 0 15px 60px #0009;
+    }
+
+    .symbol {
+      font-size: 42px;
+      color: #dba75e;
+      margin-bottom: 15px;
+    }
+
+    h1 {
+      font-family: Georgia, serif;
+      font-size: 30px;
+      color: #e9bd79;
+      margin-bottom: 10px;
+    }
+
+    .subtitle {
+      color: #b9a58d;
+      font-size: 12px;
+      letter-spacing: 4px;
+      margin-bottom: 35px;
+    }
+
+    input {
+      width: 100%;
+      padding: 15px;
+      margin-bottom: 15px;
+      border: 1px solid #67503a;
+      border-radius: 8px;
+      background: #17120f;
+      color: white;
+      font-size: 15px;
+      outline: none;
+    }
+
+    input:focus {
+      border-color: #dba75e;
+    }
+
+    button {
+      width: 100%;
+      padding: 15px;
+      border: none;
+      border-radius: 8px;
+      background: #c58b48;
+      color: #21160e;
+      font-size: 15px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    button:hover {
+      background: #e2b875;
+    }
+
+    .footer {
+      margin-top: 30px;
+      font-size: 11px;
+      color: #8d7964;
+      letter-spacing: 2px;
+    }
+  </style>
+</head>
+
+<body>
+
+  <div class="login">
+    <div class="symbol">✺</div>
+
+    <h1>The Funk Messengers</h1>
+
+    <div class="subtitle">DIGITAL BAND STUDIO</div>
+
+    <form id="loginForm">
+      <input
+        type="email"
+        placeholder="E-Mail-Adresse"
+        required
+      >
+
+      <input
+        type="password"
+        placeholder="Passwort"
+        required
+      >
+
+      <button type="submit">ENTER THE STUDIO</button>
+    </form>
+
+    <div class="footer">
+      MUSIC · SOUL · CONNECTION
+    </div>
+  </div>
+
+  <script>
+    document.getElementById("loginForm")
+      .addEventListener("submit", function(event) {
+        event.preventDefault();
+        alert("Der Login wird im nächsten Schritt mit Supabase verbunden.");
+      });
+  </script>
+
+</body>
+</html>
+
