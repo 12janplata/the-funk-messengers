@@ -1,0 +1,419 @@
+const crypto = require('node:crypto');
+
+const ALLOWED_EXTENSIONS = new Set([
+  'mp3',
+  'wav',
+  'm4a',
+  'aac',
+  'ogg',
+  'flac',
+  'webm',
+  'aiff',
+]);
+
+function encodeRfc3986(str) {
+  return encodeURIComponent(str).replace(/[!'()*]/g, (c) => {
+    return '%' + c.charCodeAt(0).toString(16).toUpperCase();
+  });
+}
+
+function sha256Hex(data) {
+  return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+function hmac(key, data) {
+  return crypto.createHmac('sha256', key).update(data).digest();
+}
+
+function getSigningKey(secretKey, dateStamp, region, service) {
+  const kDate = hmac('AWS4' + secretKey, dateStamp);
+  const kRegion = hmac(kDate, region);
+  const kService = hmac(kRegion, service);
+  return hmac(kService, 'aws4_request');
+}
+
+function getB2Config() {
+  const keyId = (process.env.B2_KEY_ID || '').trim();
+  const appKey = (process.env.B2_APPLICATION_KEY || '').trim();
+  const bucket = (process.env.B2_BUCKET_NAME || 'the-funk-messengers').trim();
+  let endpoint = (process.env.B2_ENDPOINT || '').trim();
+  let region = (process.env.B2_REGION || '').trim();
+
+  if (!keyId || !appKey || !endpoint) {
+    return null;
+  }
+
+  if (!endpoint.startsWith('https://') && !endpoint.startsWith('http://')) {
+    endpoint = 'https://' + endpoint;
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(endpoint);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== 'https:' || !parsed.hostname.endsWith('.backblazeb2.com')) {
+    return null;
+  }
+
+  if (!region) {
+    const match = parsed.hostname.match(/^s3\.([a-z0-9-]+)\.backblazeb2\.com$/i);
+    region = match ? match[1] : 'us-west-004';
+  }
+
+  return {
+    keyId,
+    appKey,
+    bucket,
+    host: parsed.hostname,
+    region,
+  };
+}
+
+function presignB2Url({
+  method,
+  host,
+  region,
+  bucket,
+  key,
+  keyId,
+  appKey,
+  expiresIn,
+  downloadFileName,
+}) {
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+  const dateStamp = amzDate.slice(0, 8);
+  const credentialScope = `${dateStamp}/${region}/s3/aws4_request`;
+
+  const canonicalUri =
+    '/' +
+    encodeRfc3986(bucket) +
+    '/' +
+    key
+      .split('/')
+      .map((part) => encodeRfc3986(part))
+      .join('/');
+
+  const queryParams = [
+    ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
+    ['X-Amz-Credential', `${keyId}/${credentialScope}`],
+    ['X-Amz-Date', amzDate],
+    ['X-Amz-Expires', String(expiresIn)],
+    ['X-Amz-SignedHeaders', 'host'],
+  ];
+
+  if (downloadFileName) {
+    const safeDownload = String(downloadFileName).replace(/["\r\n\\]/g, '_');
+    queryParams.push([
+      'response-content-disposition',
+      `attachment; filename="${safeDownload}"`,
+    ]);
+  }
+
+  queryParams.sort((a, b) => a[0].localeCompare(b[0]));
+
+  const canonicalQuery = queryParams
+    .map(([k, v]) => `${encodeRfc3986(k)}=${encodeRfc3986(v)}`)
+    .join('&');
+
+  const canonicalHeaders = `host:${host}\n`;
+  const signedHeaders = 'host';
+  const payloadHash = 'UNSIGNED-PAYLOAD';
+
+  const canonicalRequest = [
+    method,
+    canonicalUri,
+    canonicalQuery,
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join('\n');
+
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    credentialScope,
+    sha256Hex(canonicalRequest),
+  ].join('\n');
+
+  const signingKey = getSigningKey(appKey, dateStamp, region, 's3');
+  const signature = crypto.createHmac('sha256', signingKey).update(stringToSign).digest('hex');
+
+  return `https://${host}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
+}
+
+async function deleteB2Object({ host, region, bucket, key, keyId, appKey }) {
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+  const dateStamp = amzDate.slice(0, 8);
+  const credentialScope = `${dateStamp}/${region}/s3/aws4_request`;
+
+  const canonicalUri =
+    '/' +
+    encodeRfc3986(bucket) +
+    '/' +
+    key
+      .split('/')
+      .map((part) => encodeRfc3986(part))
+      .join('/');
+
+  const payloadHash = 'UNSIGNED-PAYLOAD';
+  const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`;
+  const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
+
+  const canonicalRequest = [
+    'DELETE',
+    canonicalUri,
+    '',
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join('\n');
+
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    credentialScope,
+    sha256Hex(canonicalRequest),
+  ].join('\n');
+
+  const signingKey = getSigningKey(appKey, dateStamp, region, 's3');
+  const signature = crypto.createHmac('sha256', signingKey).update(stringToSign).digest('hex');
+  const authorization = `AWS4-HMAC-SHA256 Credential=${keyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+  await fetch(`https://${host}${canonicalUri}`, {
+    method: 'DELETE',
+    headers: {
+      Host: host,
+      'x-amz-date': amzDate,
+      'x-amz-content-sha256': payloadHash,
+      Authorization: authorization,
+    },
+  });
+}
+
+function isValidUuid(value) {
+  return (
+    typeof value === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+  );
+}
+
+function sanitizeFileName(rawName) {
+  if (typeof rawName !== 'string') return null;
+  const base = rawName.split(/[\\/]/).pop().trim();
+  if (!base || base.length > 180) return null;
+  const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const lastDot = cleaned.lastIndexOf('.');
+  if (lastDot <= 0) return null;
+  const ext = cleaned.slice(lastDot + 1).toLowerCase();
+  if (!ALLOWED_EXTENSIONS.has(ext)) return null;
+  return cleaned;
+}
+
+async function verifyUserAndRls(req) {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) {
+    return { status: 401, error: 'Nicht angemeldet (Token fehlt).' };
+  }
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    return { status: 401, error: 'Ungültiges Auth-Token.' };
+  }
+
+  const supabaseUrl =
+    process.env.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    'https://jwsofkeavisjoarplpmc.supabase.co';
+  const anonKey =
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    req.headers['x-supabase-anon-key'] ||
+    '';
+
+  if (!anonKey) {
+    return { status: 500, error: 'Supabase Publishable Key fehlt.' };
+  }
+
+  const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+    headers: {
+      apikey: anonKey,
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (!userRes.ok) {
+    return { status: 401, error: 'Sitzung abgelaufen oder ungültig.' };
+  }
+
+  const user = await userRes.json();
+  if (!user || !user.id) {
+    return { status: 401, error: 'Benutzer nicht gefunden.' };
+  }
+
+  return { supabaseUrl, anonKey, token, user };
+}
+
+module.exports = async function handler(req, res) {
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  let body = {};
+  try {
+    body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+  } catch {
+    return res.status(400).json({ error: 'Ungültiges JSON.' });
+  }
+
+  const auth = await verifyUserAndRls(req);
+  if (auth.error) {
+    return res.status(auth.status).json({ error: auth.error });
+  }
+
+  const b2 = getB2Config();
+  if (!b2) {
+    return res.status(503).json({
+      code: 'B2_NOT_CONFIGURED',
+      error:
+        'Backblaze B2 Umgebungsvariablen fehlen in Vercel (B2_KEY_ID, B2_APPLICATION_KEY, B2_ENDPOINT, B2_BUCKET_NAME).',
+    });
+  }
+
+  const headers = {
+    apikey: auth.anonKey,
+    Authorization: `Bearer ${auth.token}`,
+    'Content-Type': 'application/json',
+  };
+
+  const action = body.action;
+
+  if (action === 'upload-url') {
+    const { songId, fileName, contentType } = body;
+    if (!isValidUuid(songId)) {
+      return res.status(400).json({ error: 'Ungültige Song-ID.' });
+    }
+    const safeName = sanitizeFileName(fileName);
+    if (!safeName) {
+      return res.status(400).json({
+        error: 'Nicht unterstütztes Audioformat. Erlaubt sind MP3, WAV, M4A, AAC, OGG, FLAC, AIFF.',
+      });
+    }
+
+    const songRes = await fetch(
+      `${auth.supabaseUrl}/rest/v1/songs?id=eq.${songId}&select=id,band_id`,
+      { headers }
+    );
+    const songs = await songRes.json();
+    const song = Array.isArray(songs) ? songs[0] : null;
+    if (!song) {
+      return res.status(403).json({ error: 'Kein Zugriff auf diesen Song.' });
+    }
+
+    const memRes = await fetch(
+      `${auth.supabaseUrl}/rest/v1/band_members?band_id=eq.${song.band_id}&user_id=eq.${auth.user.id}&select=band_id`,
+      { headers }
+    );
+    const mems = await memRes.json();
+    if (!Array.isArray(mems) || mems.length === 0) {
+      return res.status(403).json({ error: 'Nur Bandmitglieder dürfen Dateien hochladen.' });
+    }
+
+    const fileKey = `bands/${song.band_id}/songs/${song.id}/${crypto.randomUUID()}-${safeName}`;
+    const uploadUrl = presignB2Url({
+      method: 'PUT',
+      host: b2.host,
+      region: b2.region,
+      bucket: b2.bucket,
+      key: fileKey,
+      keyId: b2.keyId,
+      appKey: b2.appKey,
+      expiresIn: 300,
+    });
+
+    return res.status(200).json({
+      uploadUrl,
+      fileKey,
+      contentType:
+        typeof contentType === 'string' && contentType.startsWith('audio/')
+          ? contentType
+          : 'application/octet-stream',
+    });
+  }
+
+  if (action === 'play-url') {
+    const { audioFileId } = body;
+    if (!isValidUuid(audioFileId)) {
+      return res.status(400).json({ error: 'Ungültige Audio-ID.' });
+    }
+
+    const audioRes = await fetch(
+      `${auth.supabaseUrl}/rest/v1/audio_files?id=eq.${audioFileId}&select=id,file_key,file_name`,
+      { headers }
+    );
+    const rows = await audioRes.json();
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row || !row.file_key || !row.file_key.startsWith('bands/') || row.file_key.includes('..')) {
+      return res.status(403).json({ error: 'Audio-Datei nicht gefunden oder kein Zugriff.' });
+    }
+
+    const playUrl = presignB2Url({
+      method: 'GET',
+      host: b2.host,
+      region: b2.region,
+      bucket: b2.bucket,
+      key: row.file_key,
+      keyId: b2.keyId,
+      appKey: b2.appKey,
+      expiresIn: 900,
+      downloadFileName: body.download ? row.file_name : null,
+    });
+
+    return res.status(200).json({ playUrl, expiresIn: 900 });
+  }
+
+  if (action === 'delete') {
+    const { audioFileId } = body;
+    if (!isValidUuid(audioFileId)) {
+      return res.status(400).json({ error: 'Ungültige Audio-ID.' });
+    }
+
+    const audioRes = await fetch(
+      `${auth.supabaseUrl}/rest/v1/audio_files?id=eq.${audioFileId}&select=id,file_key`,
+      { headers }
+    );
+    const rows = await audioRes.json();
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row) {
+      return res.status(403).json({ error: 'Audio-Datei nicht gefunden oder kein Zugriff.' });
+    }
+
+    if (row.file_key && row.file_key.startsWith('bands/') && !row.file_key.includes('..')) {
+      try {
+        await deleteB2Object({
+          host: b2.host,
+          region: b2.region,
+          bucket: b2.bucket,
+          key: row.file_key,
+          keyId: b2.keyId,
+          appKey: b2.appKey,
+        });
+      } catch (err) {
+        console.error('B2 delete error:', err);
+      }
+    }
+
+    await fetch(`${auth.supabaseUrl}/rest/v1/audio_files?id=eq.${audioFileId}`, {
+      method: 'DELETE',
+      headers,
+    });
+
+    return res.status(200).json({ deleted: true });
+  }
+
+  return res.status(400).json({ error: 'Unbekannte Aktion.' });
+};
+
