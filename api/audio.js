@@ -548,6 +548,155 @@ async function handleNameLogin(req, res, body) {
   });
 }
 
+async function handleGuestAction(req, res, body) {
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const supabaseUrl =
+    process.env.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    'https://jwsofkeavisjoarplpmc.supabase.co';
+
+  if (!serviceKey) {
+    return res.status(503).json({
+      code: 'SERVICE_ROLE_MISSING',
+      error:
+        'In Vercel fehlt die Umgebungsvariable SUPABASE_SERVICE_ROLE_KEY für den Gast-Zugang.',
+    });
+  }
+
+  const adminHeaders = {
+    apikey: serviceKey,
+    'Content-Type': 'application/json',
+  };
+  if (!serviceKey.startsWith('sb_secret_')) {
+    adminHeaders.Authorization = `Bearer ${serviceKey}`;
+  }
+
+  const action = body.action;
+
+  if (action === 'guest-songs') {
+    const bandsRes = await fetch(`${supabaseUrl}/rest/v1/bands?select=id,name&limit=1`, {
+      headers: adminHeaders,
+    });
+    if (!bandsRes.ok) {
+      return res.status(500).json({ error: 'Band konnte nicht geladen werden.' });
+    }
+    const bands = (await bandsRes.json()) || [];
+    const band = Array.isArray(bands) ? bands[0] : null;
+    if (!band || !band.id) {
+      return res.status(404).json({ error: 'Keine Band gefunden.' });
+    }
+
+    const songsRes = await fetch(
+      `${supabaseUrl}/rest/v1/songs?band_id=eq.${band.id}&select=id,band_id,title,status,created_at,updated_at&order=updated_at.desc`,
+      { headers: adminHeaders }
+    );
+    if (!songsRes.ok) {
+      return res.status(500).json({ error: 'Songs konnten nicht geladen werden.' });
+    }
+    const songs = (await songsRes.json()) || [];
+
+    let audioCounts = {};
+    if (songs.length > 0) {
+      const ids = songs.map((s) => s.id).join(',');
+      const audRes = await fetch(
+        `${supabaseUrl}/rest/v1/audio_files?song_id=in.(${ids})&select=id,song_id`,
+        { headers: adminHeaders }
+      );
+      if (audRes.ok) {
+        const audRows = (await audRes.json()) || [];
+        audRows.forEach((a) => {
+          audioCounts[a.song_id] = (audioCounts[a.song_id] || 0) + 1;
+        });
+      }
+    }
+
+    return res.status(200).json({
+      band,
+      songs: songs.map((s) => ({
+        ...s,
+        audio_count: audioCounts[s.id] || 0,
+      })),
+    });
+  }
+
+  if (action === 'guest-song-detail') {
+    const { songId } = body;
+    if (!isValidUuid(songId)) {
+      return res.status(400).json({ error: 'Ungültige Song-ID.' });
+    }
+
+    const [songRes, audRes, structRes] = await Promise.all([
+      fetch(
+        `${supabaseUrl}/rest/v1/songs?id=eq.${songId}&select=id,band_id,title,status,created_at,updated_at`,
+        { headers: adminHeaders }
+      ),
+      fetch(
+        `${supabaseUrl}/rest/v1/audio_files?song_id=eq.${songId}&select=id,song_id,file_name,file_key,file_type,duration_seconds,created_at&order=created_at.desc`,
+        { headers: adminHeaders }
+      ),
+      fetch(
+        `${supabaseUrl}/rest/v1/song_ideas?song_id=eq.${songId}&title=eq.__SONG_STRUCTURE__&select=id,song_id,title,description`,
+        { headers: adminHeaders }
+      ),
+    ]);
+
+    if (!songRes.ok) {
+      return res.status(500).json({ error: 'Song-Details konnten nicht geladen werden.' });
+    }
+    const songs = (await songRes.json()) || [];
+    const song = Array.isArray(songs) ? songs[0] : null;
+    if (!song) {
+      return res.status(404).json({ error: 'Song nicht gefunden.' });
+    }
+
+    const audioFiles = audRes.ok ? (await audRes.json()) || [] : [];
+    const ideas = structRes.ok ? (await structRes.json()) || [] : [];
+
+    return res.status(200).json({ song, audioFiles, ideas });
+  }
+
+  if (action === 'guest-play-url') {
+    const { audioFileId } = body;
+    if (!isValidUuid(audioFileId)) {
+      return res.status(400).json({ error: 'Ungültige Audio-ID.' });
+    }
+
+    const b2 = getB2Config();
+    if (!b2) {
+      return res.status(503).json({
+        code: 'B2_NOT_CONFIGURED',
+        error: 'Backblaze B2 Umgebungsvariablen fehlen in Vercel.',
+      });
+    }
+
+    const audioRes = await fetch(
+      `${supabaseUrl}/rest/v1/audio_files?id=eq.${audioFileId}&select=id,file_key,file_name`,
+      { headers: adminHeaders }
+    );
+    const rows = audioRes.ok ? await audioRes.json() : [];
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row || !row.file_key || !row.file_key.startsWith('bands/') || row.file_key.includes('..')) {
+      return res.status(404).json({ error: 'Audio-Datei nicht gefunden.' });
+    }
+
+    const playUrl = presignB2Url({
+      method: 'GET',
+      host: b2.host,
+      region: b2.region,
+      bucket: b2.bucket,
+      key: row.file_key,
+      keyId: b2.keyId,
+      appKey: b2.appKey,
+      expiresIn: 900,
+      downloadFileName: body.download ? row.file_name : null,
+    });
+
+    return res.status(200).json({ playUrl, expiresIn: 900 });
+  }
+
+  return res.status(400).json({ error: 'Unbekannte Gast-Aktion.' });
+}
+
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
@@ -563,6 +712,14 @@ module.exports = async function handler(req, res) {
   try {
     if (body.action === 'name-login') {
       return await handleNameLogin(req, res, body);
+    }
+
+    if (
+      body.action === 'guest-songs' ||
+      body.action === 'guest-song-detail' ||
+      body.action === 'guest-play-url'
+    ) {
+      return await handleGuestAction(req, res, body);
     }
 
     const auth = await verifyUserAndRls(req);
