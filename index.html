@@ -6,7 +6,7 @@
     <title>The Funk Messengers — Digital Band Studio</title>
     <meta
       name="description"
-      content="Digitales Band-Studio für Songs, Mixe, Stems, Songstruktur und Ideen."
+      content="Digitales Band-Studio für Demo-Pilotspuren, Instrument-Spuren, Takes und Songstruktur."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -75,6 +75,18 @@
         O: 'border-[#D4C4B0]/60 bg-[#261E18] text-[#FFF8EE]',
       };
 
+      const INSTRUMENTS = [
+        'Gesamt',
+        'Schlagzeug',
+        'Bass',
+        'Gitarre',
+        'Keys / Piano',
+        'Gesang',
+        'Bläser',
+        'Percussion',
+        'Sonstiges',
+      ];
+
       function escapeHtml(value) {
         if (value === null || value === undefined) return '';
         return String(value)
@@ -86,7 +98,12 @@
       }
 
       function formatTimecode(seconds) {
-        if (seconds === null || seconds === undefined || Number.isNaN(Number(seconds)) || Number(seconds) < 0) {
+        if (
+          seconds === null ||
+          seconds === undefined ||
+          Number.isNaN(Number(seconds)) ||
+          Number(seconds) < 0
+        ) {
           return '00:00';
         }
         const total = Math.floor(Number(seconds));
@@ -95,96 +112,58 @@
         return String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
       }
 
-      function parseTimecode(raw) {
-        const cleaned = String(raw || '').trim();
-        if (!cleaned) return null;
-        if (/^\d+$/.test(cleaned)) return Number(cleaned);
-        const parts = cleaned.split(':').map((p) => p.trim());
-        if (parts.length === 2 && parts.every((p) => /^\d+$/.test(p))) {
-          const m = Number(parts[0]);
-          const s = Number(parts[1]);
-          if (s < 60) return m * 60 + s;
-        }
-        return null;
-      }
-
-      function formatDate(iso) {
-        if (!iso) return '';
-        try {
-          return new Intl.DateTimeFormat('de-DE', {
-            day: '2-digit',
-            month: 'short',
-            year: 'numeric',
-          }).format(new Date(iso));
-        } catch {
-          return iso;
-        }
-      }
-
-      function formatDateTime(iso) {
-        if (!iso) return '';
-        try {
-          return new Intl.DateTimeFormat('de-DE', {
-            day: '2-digit',
-            month: '2-digit',
-            year: '2-digit',
-            hour: '2-digit',
-            minute: '2-digit',
-          }).format(new Date(iso));
-        } catch {
-          return iso;
-        }
-      }
-
-      function getMetadataName(user) {
-        if (!user) return '';
-        const meta = user.user_metadata || {};
-        const candidate = meta.display_name || meta.full_name || meta.name || meta.username || '';
-        return String(candidate || '').trim();
-      }
-
-      function getProfileRowName(row) {
-        if (!row) return '';
-        const candidate = row.display_name || row.full_name || row.name || row.username || '';
-        return String(candidate || '').trim();
-      }
-
-      function memberName(userId) {
-        const m = state.members.find((x) => x.user_id === userId);
-        if (m && m.display_name && String(m.display_name).trim()) {
-          return String(m.display_name).trim();
-        }
-        const prof = state.profiles.find((x) => x.id === userId || x.user_id === userId);
-        const profName = getProfileRowName(prof);
-        if (profName) return profName;
-
-        if (state.session && state.session.user && state.session.user.id === userId) {
-          const metaName = getMetadataName(state.session.user);
-          if (metaName) return metaName;
-          if (state.session.user.email) {
-            return state.session.user.email.split('@')[0];
-          }
-        }
-        return userId ? 'Mitglied (' + userId.slice(0, 6) + ')' : 'Bandmitglied';
-      }
-
-      function formatFileTypeLabel(fileType) {
-        if (fileType === 'mix') return 'Mix / Master';
-        if (fileType === 'stem') return 'Stem';
-        if (fileType === 'reference') return 'Pilotspur';
-        if (fileType === 'demo') return 'Alternativer Take / Demo';
-        return fileType || 'Audio';
-      }
-
       function buildDownloadName(fileName, fileKey) {
-        const base = String(fileName || 'audio').trim() || 'audio';
-        if (/\.[a-z0-9]{2,5}$/i.test(base)) return base;
+        const clean = String(fileName || 'audio').replace(/^\[[^\]]+\]\s*/, '').trim() || 'audio';
+        if (/\.[a-z0-9]{2,5}$/i.test(clean)) return clean;
         const extMatch = String(fileKey || '').match(/(\.[a-z0-9]{2,5})$/i);
-        return extMatch ? base + extMatch[1] : base;
+        return extMatch ? clean + extMatch[1] : clean;
+      }
+
+      function parseTrackMeta(track) {
+        const raw = String((track && track.file_name) || '').trim();
+        const match = raw.match(/^\[([^\]]+)\]\s*(.*)$/);
+        const instrument = match ? match[1].trim() : '';
+        const displayName = (match && match[2] ? match[2].trim() : raw) || 'Audio-Track';
+        const ft = (track && track.file_type) || 'reference';
+
+        let categoryKey = 'demo_pilot';
+        let categoryLabel = 'Demo-Pilotspur';
+
+        if (ft === 'stem' || (ft === 'reference' && instrument && instrument !== 'Gesamt')) {
+          categoryKey = 'instrument';
+          categoryLabel = instrument ? instrument + ' · Pilotspur' : 'Instrument-Pilotspur';
+        } else if (ft === 'demo') {
+          categoryKey = 'take';
+          categoryLabel = instrument && instrument !== 'Gesamt' ? instrument + ' · Take' : 'Take';
+        } else if (ft === 'mix') {
+          categoryKey = instrument && instrument !== 'Gesamt' ? 'instrument' : 'demo_pilot';
+          categoryLabel = instrument && instrument !== 'Gesamt' ? instrument + ' · Mix' : 'Mix / Demo';
+        }
+
+        return {
+          instrument,
+          displayName,
+          fileType: ft,
+          categoryKey,
+          categoryLabel,
+        };
+      }
+
+      function formatStoredTrackName(fileType, instrument, customName, fallbackName) {
+        const base = String(customName || '').trim() || String(fallbackName || 'Audio').trim();
+        const cleanBase = base.replace(/^\[[^\]]+\]\s*/, '').trim() || 'Audio';
+        const inst = String(instrument || '').trim();
+        if (fileType === 'reference') {
+          return cleanBase;
+        }
+        if (inst && inst !== 'Gesamt') {
+          return '[' + inst + '] ' + cleanBase;
+        }
+        return cleanBase;
       }
 
       function parseStructureFromIdeas(ideas) {
-        const row = ideas.find((i) => i.title === SONG_STRUCTURE_TITLE);
+        const row = (ideas || []).find((i) => i.title === SONG_STRUCTURE_TITLE);
         if (!row || !row.description) {
           return { ideaId: row ? row.id : null, pattern: '', legend: { ...DEFAULT_LEGEND } };
         }
@@ -208,49 +187,172 @@
           ? window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
           : null;
 
+      function readStoredAccessMode() {
+        try {
+          return localStorage.getItem('tfm_access_mode') === 'guest' ? 'guest' : 'admin';
+        } catch {
+          return 'admin';
+        }
+      }
+
+      function readStoredGuestMode() {
+        try {
+          return localStorage.getItem('tfm_guest_mode') === '1';
+        } catch {
+          return false;
+        }
+      }
+
       const state = {
         authReady: !sb,
         session: null,
+        guestMode: readStoredGuestMode(),
+        accessMode: readStoredAccessMode(),
         membershipChecked: false,
         band: null,
-        members: [],
-        profiles: [],
+        ownMember: null,
         view: 'songs',
         selectedSongId: null,
+        renderedSongId: null,
         searchQuery: '',
         songs: [],
         songsLoading: false,
+        confirmDeleteSongId: null,
         // Song-Detail
         songDetail: null,
         audioFiles: [],
-        comments: [],
-        ideas: [],
         structureIdeaId: null,
         structurePattern: '',
         structureLegend: { ...DEFAULT_LEGEND },
         structureEditing: false,
         structureSavedMsg: false,
-        commentFilter: 'all',
         activeAudioId: null,
         activePlayUrl: null,
+        loadingAudioUrl: false,
         audioError: null,
+        tracksDrawerOpen: false,
+        trackCategoryFilter: 'all',
         uploadTrackName: '',
-        uploadTrackType: 'mix',
+        uploadTrackType: 'reference',
+        uploadInstrument: 'Gesamt',
         uploadingAudio: false,
         audioUploadStatus: null,
-        renamingAudioId: null,
-        renameAudioValue: '',
-        // UI
+        editingAudioId: null,
+        editAudioName: '',
+        editAudioType: 'reference',
+        editAudioInstrument: 'Gesamt',
+        confirmDeleteAudioId: null,
+        // Login & UI
         error: null,
-        loginMode: 'name',
+        loginTab: 'admin',
         loginLoading: false,
         songModal: null,
-        editingProfileName: false,
-        profileNameInput: '',
-        profileNameSaving: false,
-        profileNameError: null,
         realtimeChannel: null,
       };
+
+      function isAdmin() {
+        if (state.guestMode) return false;
+        if (!state.session) return false;
+        if (state.ownMember && state.ownMember.role === 'guest') return false;
+        return state.accessMode === 'admin';
+      }
+
+      function getDefaultDemoTrack(files) {
+        const list = files || state.audioFiles;
+        if (!list || list.length === 0) return null;
+
+        const pureDemoPilot = list.find((a) => {
+          const m = parseTrackMeta(a);
+          return a.file_type === 'reference' && (!m.instrument || m.instrument === 'Gesamt');
+        });
+        if (pureDemoPilot) return pureDemoPilot;
+
+        const anyPilot = list.find((a) => a.file_type === 'reference');
+        if (anyPilot) return anyPilot;
+
+        const anyMix = list.find((a) => a.file_type === 'mix');
+        if (anyMix) return anyMix;
+
+        return list[0];
+      }
+
+      function getCurrentAudioTitle() {
+        if (state.ownMember && state.ownMember.display_name) {
+          return state.ownMember.display_name;
+        }
+        if (state.session && state.session.user && state.session.user.email) {
+          return state.session.user.email.split('@')[0];
+        }
+        return 'Admin';
+      }
+
+      async function enterGuestMode() {
+        state.guestMode = true;
+        state.accessMode = 'guest';
+        state.error = null;
+        try {
+          localStorage.setItem('tfm_guest_mode', '1');
+          localStorage.setItem('tfm_access_mode', 'guest');
+        } catch {}
+        await loadGuestSongs();
+      }
+
+      async function exitToLogin() {
+        state.guestMode = false;
+        state.band = null;
+        state.ownMember = null;
+        state.songs = [];
+        state.songDetail = null;
+        state.audioFiles = [];
+        state.activeAudioId = null;
+        state.activePlayUrl = null;
+        state.view = 'songs';
+        state.selectedSongId = null;
+        state.error = null;
+        try {
+          localStorage.removeItem('tfm_guest_mode');
+        } catch {}
+        if (state.realtimeChannel && sb) {
+          sb.removeChannel(state.realtimeChannel);
+          state.realtimeChannel = null;
+        }
+        if (state.session && sb) {
+          await sb.auth.signOut();
+        }
+        render();
+      }
+
+      async function loadGuestSongs() {
+        state.songsLoading = true;
+        state.membershipChecked = true;
+        render();
+
+        try {
+          const res = await fetch('/api/audio', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-supabase-anon-key': SUPABASE_PUBLISHABLE_KEY,
+            },
+            body: JSON.stringify({ action: 'guest-songs' }),
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok || !json.band) {
+            state.error = json.error || 'Gast-Zugang konnte nicht geladen werden.';
+            state.songsLoading = false;
+            render();
+            return;
+          }
+          state.band = json.band;
+          state.songs = json.songs || [];
+          state.songsLoading = false;
+          render();
+        } catch {
+          state.error = 'Netzwerkfehler beim Laden im Gast-Modus.';
+          state.songsLoading = false;
+          render();
+        }
+      }
 
       async function loadMembershipAndBand() {
         if (!sb || !state.session) return;
@@ -268,54 +370,26 @@
 
           if (error || !own) {
             state.band = null;
-            state.members = [];
+            state.ownMember = null;
             state.membershipChecked = true;
             render();
             return;
           }
 
-          const [bandRes, membersRes] = await Promise.all([
-            sb.from('bands').select('id, name, created_at').eq('id', own.band_id).single(),
-            sb
-              .from('band_members')
-              .select('band_id, user_id, display_name, role, created_at')
-              .eq('band_id', own.band_id)
-              .order('created_at', { ascending: true }),
-          ]);
-
-          state.band = bandRes.data || null;
-          const memberList = membersRes.data && membersRes.data.length > 0 ? membersRes.data : [own];
-          state.members = memberList;
-
-          let profilesList = [];
-          try {
-            const userIds = memberList.map((m) => m.user_id).filter(Boolean);
-            if (userIds.length > 0) {
-              const profRes = await sb.from('profiles').select('*').in('id', userIds);
-              if (!profRes.error && Array.isArray(profRes.data)) {
-                profilesList = profRes.data;
-              }
-            }
-          } catch {}
-          state.profiles = profilesList;
-
-          if ((!own.display_name || !String(own.display_name).trim()) && state.band) {
-            const fallbackName =
-              getProfileRowName(profilesList.find((x) => x.id === userId || x.user_id === userId)) ||
-              getMetadataName(state.session.user);
-            if (fallbackName) {
-              state.members = state.members.map((m) =>
-                m.user_id === userId ? { ...m, display_name: fallbackName } : m
-              );
-              sb.from('band_members')
-                .update({ display_name: fallbackName })
-                .eq('band_id', own.band_id)
-                .eq('user_id', userId)
-                .then(() => {})
-                .catch(() => {});
-            }
+          state.ownMember = own;
+          if (own.role === 'guest') {
+            state.accessMode = 'guest';
+          } else {
+            state.accessMode = readStoredAccessMode();
           }
 
+          const bandRes = await sb
+            .from('bands')
+            .select('id, name, created_at')
+            .eq('id', own.band_id)
+            .single();
+
+          state.band = bandRes.data || null;
           state.membershipChecked = true;
           render();
 
@@ -330,50 +404,11 @@
         }
       }
 
-      async function saveProfileName(rawName) {
-        if (!sb || !state.session || !state.band) return;
-        const clean = String(rawName || '').trim();
-        if (!clean) return;
-        state.profileNameSaving = true;
-        state.profileNameError = null;
-        render();
-
-        try {
-          const userId = state.session.user.id;
-          const [authRes, memberRes] = await Promise.all([
-            sb.auth.updateUser({ data: { display_name: clean, full_name: clean } }),
-            sb
-              .from('band_members')
-              .update({ display_name: clean })
-              .eq('band_id', state.band.id)
-              .eq('user_id', userId),
-          ]);
-
-          if (authRes.data && authRes.data.user) {
-            state.session = { ...state.session, user: authRes.data.user };
-          }
-
-          if (memberRes.error && authRes.error) {
-            state.profileNameError = 'Profilname konnte nicht gespeichert werden.';
-            state.profileNameSaving = false;
-            render();
-            return;
-          }
-
-          state.members = state.members.map((m) =>
-            m.user_id === userId ? { ...m, display_name: clean } : m
-          );
-          state.editingProfileName = false;
-          state.profileNameSaving = false;
-          render();
-        } catch {
-          state.profileNameError = 'Fehler beim Speichern des Profilnamens.';
-          state.profileNameSaving = false;
-          render();
-        }
-      }
-
       async function loadSongs() {
+        if (state.guestMode) {
+          await loadGuestSongs();
+          return;
+        }
         if (!sb || !state.band) return;
         state.songsLoading = true;
         render();
@@ -416,25 +451,61 @@
         render();
       }
 
-      function getNewestMainTrack() {
-        return (
-          state.audioFiles.find(
-            (a) => a.file_type !== 'reference' && a.file_type !== 'Pilotspur'
-          ) ||
-          state.audioFiles[0] ||
-          null
-        );
-      }
-
-      async function loadSongDetail(songId) {
-        if (!sb) return;
+      async function loadSongDetail(songId, preserveActiveAudio = false) {
         state.selectedSongId = songId;
         state.view = 'song';
         state.error = null;
         state.audioError = null;
+        if (!preserveActiveAudio) {
+          state.tracksDrawerOpen = false;
+          state.trackCategoryFilter = 'all';
+          state.activePlayUrl = null;
+          state.activeAudioId = null;
+        }
         render();
 
-        const [songRes, audRes, comRes, ideaRes] = await Promise.all([
+        if (state.guestMode) {
+          try {
+            const res = await fetch('/api/audio', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-supabase-anon-key': SUPABASE_PUBLISHABLE_KEY,
+              },
+              body: JSON.stringify({ action: 'guest-song-detail', songId }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok || !json.song) {
+              state.error = json.error || 'Song konnte nicht geladen werden.';
+              render();
+              return;
+            }
+            state.songDetail = json.song;
+            state.audioFiles = json.audioFiles || [];
+            const parsedStruct = parseStructureFromIdeas(json.ideas || []);
+            state.structureIdeaId = parsedStruct.ideaId;
+            state.structurePattern = parsedStruct.pattern;
+            state.structureLegend = parsedStruct.legend;
+            state.structureEditing = false;
+
+            const defTrack = getDefaultDemoTrack(state.audioFiles);
+            if (!state.activeAudioId || !state.audioFiles.some((a) => a.id === state.activeAudioId)) {
+              state.activeAudioId = defTrack ? defTrack.id : null;
+              state.activePlayUrl = null;
+            }
+            render();
+            if (state.activeAudioId && !state.activePlayUrl) {
+              preloadAudioUrl(state.activeAudioId);
+            }
+          } catch {
+            state.error = 'Netzwerkfehler beim Laden des Songs.';
+            render();
+          }
+          return;
+        }
+
+        if (!sb) return;
+        const [songRes, audRes, ideaRes] = await Promise.all([
           sb
             .from('songs')
             .select('id, band_id, title, status, created_by, created_at, updated_at')
@@ -446,15 +517,10 @@
             .eq('song_id', songId)
             .order('created_at', { ascending: false }),
           sb
-            .from('comments')
-            .select('id, song_id, version_id, user_id, body, timestamp_seconds, created_at')
-            .eq('song_id', songId)
-            .order('created_at', { ascending: false }),
-          sb
             .from('song_ideas')
             .select('id, song_id, user_id, title, description, created_at')
             .eq('song_id', songId)
-            .order('created_at', { ascending: false }),
+            .eq('title', SONG_STRUCTURE_TITLE),
         ]);
 
         if (songRes.error) {
@@ -465,26 +531,29 @@
 
         state.songDetail = songRes.data;
         state.audioFiles = audRes.data || [];
-        state.comments = comRes.data || [];
-        state.ideas = ideaRes.data || [];
 
-        const parsedStruct = parseStructureFromIdeas(state.ideas);
+        const parsedStruct = parseStructureFromIdeas(ideaRes.data || []);
         state.structureIdeaId = parsedStruct.ideaId;
         state.structurePattern = parsedStruct.pattern;
         state.structureLegend = parsedStruct.legend;
-        if (!parsedStruct.pattern) {
+        if (!parsedStruct.pattern && isAdmin()) {
           state.structureEditing = true;
         }
 
-        const newest = getNewestMainTrack();
+        const defTrack = getDefaultDemoTrack(state.audioFiles);
         if (!state.activeAudioId || !state.audioFiles.some((a) => a.id === state.activeAudioId)) {
-          state.activeAudioId = newest ? newest.id : null;
+          state.activeAudioId = defTrack ? defTrack.id : null;
+          state.activePlayUrl = null;
         }
         render();
+
+        if (state.activeAudioId && !state.activePlayUrl) {
+          preloadAudioUrl(state.activeAudioId);
+        }
       }
 
       function setupRealtime() {
-        if (!sb || !state.band) return;
+        if (!sb || !state.band || state.guestMode) return;
         if (state.realtimeChannel) {
           sb.removeChannel(state.realtimeChannel);
         }
@@ -495,14 +564,11 @@
             { event: '*', schema: 'public', table: 'songs', filter: 'band_id=eq.' + state.band.id },
             () => loadSongs()
           )
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'comments' }, () => {
-            if (state.view === 'song' && state.selectedSongId) loadSongDetail(state.selectedSongId);
-          })
           .on('postgres_changes', { event: '*', schema: 'public', table: 'audio_files' }, () => {
-            if (state.view === 'song' && state.selectedSongId) loadSongDetail(state.selectedSongId);
+            if (state.view === 'song' && state.selectedSongId) loadSongDetail(state.selectedSongId, true);
           })
           .on('postgres_changes', { event: '*', schema: 'public', table: 'song_ideas' }, () => {
-            if (state.view === 'song' && state.selectedSongId) loadSongDetail(state.selectedSongId);
+            if (state.view === 'song' && state.selectedSongId) loadSongDetail(state.selectedSongId, true);
           })
           .subscribe();
       }
@@ -526,49 +592,78 @@
         });
       }
 
-      function applyAudioSeekAndPlay(seekSeconds) {
-        const audioEl = document.getElementById('studio-audio-el');
-        if (!audioEl) return;
-        const target = seekSeconds !== null && seekSeconds !== undefined ? Math.max(0, Number(seekSeconds) || 0) : null;
-        const run = () => {
-          if (target !== null) {
-            try {
-              audioEl.currentTime = target;
-            } catch {}
+      async function fetchSignedAudioUrl(audioId, download = false) {
+        if (state.guestMode) {
+          const res = await fetch('/api/audio', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-supabase-anon-key': SUPABASE_PUBLISHABLE_KEY,
+            },
+            body: JSON.stringify({ action: 'guest-play-url', audioFileId: audioId, download }),
+          });
+          return { res, json: await res.json().catch(() => ({})) };
+        }
+
+        const res = await fetch('/api/audio', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + state.session.access_token,
+            'x-supabase-anon-key': SUPABASE_PUBLISHABLE_KEY,
+          },
+          body: JSON.stringify({ action: 'play-url', audioFileId: audioId, download }),
+        });
+        return { res, json: await res.json().catch(() => ({})) };
+      }
+
+      async function preloadAudioUrl(audioId) {
+        if (!audioId) return;
+        state.loadingAudioUrl = true;
+        try {
+          const { res, json } = await fetchSignedAudioUrl(audioId, false);
+          if (state.activeAudioId !== audioId) return;
+          state.loadingAudioUrl = false;
+          if (!res.ok || !json.playUrl) {
+            state.audioError = json.error || 'Audio konnte nicht geladen werden.';
+            render();
+            return;
           }
-          audioEl.play().catch(() => {});
-        };
-        if (audioEl.readyState >= 1) {
-          run();
-        } else {
-          audioEl.addEventListener('loadedmetadata', run, { once: true });
+          state.activePlayUrl = json.playUrl;
+          const audioEl = document.getElementById('studio-audio-el');
+          if (audioEl) {
+            audioEl.src = json.playUrl;
+          } else {
+            render();
+          }
+        } catch {
+          state.loadingAudioUrl = false;
         }
       }
 
-      async function requestAudioPlay(audioId, seekSeconds = null) {
-        if (!sb || !state.session || !audioId) return;
+      async function requestAudioPlay(audioId) {
+        if (!audioId) return;
+        const audioEl = document.getElementById('studio-audio-el');
 
         if (state.activeAudioId === audioId && state.activePlayUrl) {
-          applyAudioSeekAndPlay(seekSeconds);
+          if (audioEl) {
+            if (audioEl.src !== state.activePlayUrl) {
+              audioEl.src = state.activePlayUrl;
+            }
+            audioEl.play().catch(() => {});
+          }
           return;
         }
 
         state.activeAudioId = audioId;
         state.audioError = null;
         state.activePlayUrl = null;
+        state.loadingAudioUrl = true;
         render();
 
         try {
-          const res = await fetch('/api/audio', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: 'Bearer ' + state.session.access_token,
-              'x-supabase-anon-key': SUPABASE_PUBLISHABLE_KEY,
-            },
-            body: JSON.stringify({ action: 'play-url', audioFileId: audioId }),
-          });
-          const json = await res.json();
+          const { res, json } = await fetchSignedAudioUrl(audioId, false);
+          state.loadingAudioUrl = false;
           if (!res.ok || !json.playUrl) {
             state.audioError = json.error || 'Audio konnte nicht geladen werden.';
             render();
@@ -576,27 +671,22 @@
           }
           state.activePlayUrl = json.playUrl;
           render();
-          applyAudioSeekAndPlay(seekSeconds);
+          const el = document.getElementById('studio-audio-el');
+          if (el) {
+            el.src = json.playUrl;
+            el.play().catch(() => {});
+          }
         } catch {
+          state.loadingAudioUrl = false;
           state.audioError = 'Netzwerkfehler beim Laden der Audio-Wiedergabe.';
           render();
         }
       }
 
       async function handleAudioDownload(audioId, fileName, fileKey) {
-        if (!sb || !state.session) return;
         state.audioError = null;
         try {
-          const res = await fetch('/api/audio', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: 'Bearer ' + state.session.access_token,
-              'x-supabase-anon-key': SUPABASE_PUBLISHABLE_KEY,
-            },
-            body: JSON.stringify({ action: 'play-url', audioFileId: audioId, download: true }),
-          });
-          const json = await res.json();
+          const { res, json } = await fetchSignedAudioUrl(audioId, true);
           if (!res.ok || !json.playUrl) {
             state.audioError = json.error || 'Download-Link konnte nicht erstellt werden.';
             render();
@@ -616,7 +706,7 @@
       }
 
       async function handleAudioDelete(audioId) {
-        if (!sb || !state.session || !state.songDetail) return;
+        if (!sb || !state.session || !state.songDetail || !isAdmin()) return;
         state.audioError = null;
         try {
           const res = await fetch('/api/audio', {
@@ -628,17 +718,18 @@
             },
             body: JSON.stringify({ action: 'delete', audioFileId: audioId }),
           });
-          const json = await res.json();
+          const json = await res.json().catch(() => ({}));
           if (!res.ok) {
             state.audioError = json.error || 'Audio-Datei konnte nicht gelöscht werden.';
             render();
             return;
           }
+          state.confirmDeleteAudioId = null;
           if (state.activeAudioId === audioId) {
             state.activeAudioId = null;
             state.activePlayUrl = null;
           }
-          await loadSongDetail(state.songDetail.id);
+          await loadSongDetail(state.songDetail.id, true);
           await loadSongs();
         } catch {
           state.audioError = 'Netzwerkfehler beim Löschen der Audio-Datei.';
@@ -646,18 +737,29 @@
         }
       }
 
-      async function handleAudioRenameSave(audioId) {
-        if (!sb || !state.songDetail) return;
-        const nextName = state.renameAudioValue.trim();
-        if (!nextName) return;
-        await sb.from('audio_files').update({ file_name: nextName }).eq('id', audioId);
-        state.renamingAudioId = null;
-        state.renameAudioValue = '';
-        await loadSongDetail(state.songDetail.id);
+      async function handleAudioEditSave(audioId) {
+        if (!sb || !state.songDetail || !isAdmin()) return;
+        const cleanName = state.editAudioName.trim();
+        if (!cleanName) return;
+        const formattedName = formatStoredTrackName(
+          state.editAudioType,
+          state.editAudioInstrument,
+          cleanName,
+          cleanName
+        );
+        await sb
+          .from('audio_files')
+          .update({
+            file_name: formattedName,
+            file_type: state.editAudioType,
+          })
+          .eq('id', audioId);
+        state.editingAudioId = null;
+        await loadSongDetail(state.songDetail.id, true);
       }
 
       async function handleAudioUpload(file) {
-        if (!sb || !state.session || !state.songDetail || !file) return;
+        if (!sb || !state.session || !state.songDetail || !file || !isAdmin()) return;
         state.uploadingAudio = true;
         state.audioUploadStatus = 'Upload wird vorbereitet...';
         state.audioError = null;
@@ -666,7 +768,6 @@
         try {
           const durationSeconds = await readAudioDuration(file);
           let urlRes;
-          let urlText = '';
           let urlJson = null;
           try {
             urlRes = await fetch('/api/audio', {
@@ -683,13 +784,9 @@
                 contentType: file.type || 'audio/mpeg',
               }),
             });
-            urlText = await urlRes.text();
-            urlJson = JSON.parse(urlText);
+            urlJson = await urlRes.json().catch(() => null);
           } catch {
-            state.audioUploadStatus =
-              'Server-Route /api/audio hat nicht geantwortet (Status ' +
-              (urlRes ? urlRes.status : 'Netzwerkfehler') +
-              ').';
+            state.audioUploadStatus = 'Server-Route /api/audio hat nicht geantwortet.';
             state.uploadingAudio = false;
             render();
             return;
@@ -697,8 +794,7 @@
 
           if (!urlRes.ok || !urlJson || !urlJson.uploadUrl) {
             state.audioUploadStatus =
-              (urlJson && urlJson.error) ||
-              'Server-Fehler (' + urlRes.status + '): Upload-Link konnte nicht erstellt werden.';
+              (urlJson && urlJson.error) || 'Upload-Link konnte nicht erstellt werden.';
             state.uploadingAudio = false;
             render();
             return;
@@ -718,31 +814,35 @@
             });
           } catch (putErr) {
             state.audioUploadStatus =
-              'Upload zu Backblaze B2 blockiert: ' + (putErr && putErr.message ? putErr.message : 'Fehler');
+              'Upload blockiert: ' + (putErr && putErr.message ? putErr.message : 'Fehler');
             state.uploadingAudio = false;
             render();
             return;
           }
 
           if (!putRes.ok) {
-            const errTxt = await putRes.text().catch(() => '');
-            state.audioUploadStatus =
-              'Upload fehlgeschlagen (Status ' + putRes.status + (errTxt ? ': ' + errTxt.slice(0, 120) : '') + ').';
+            state.audioUploadStatus = 'Upload fehlgeschlagen (Status ' + putRes.status + ').';
             state.uploadingAudio = false;
             render();
             return;
           }
 
-          const customDisplayName = state.uploadTrackName.trim() || file.name;
+          const dbFileType = state.uploadTrackType || 'reference';
+          const storedName = formatStoredTrackName(
+            dbFileType,
+            state.uploadInstrument,
+            state.uploadTrackName,
+            file.name
+          );
 
           const { data: inserted, error: dbErr } = await sb
             .from('audio_files')
             .insert({
               song_id: state.songDetail.id,
               version_id: null,
-              file_name: customDisplayName,
+              file_name: storedName,
               file_key: urlJson.fileKey,
-              file_type: state.uploadTrackType || 'mix',
+              file_type: dbFileType,
               duration_seconds: durationSeconds,
               uploaded_by: state.session.user.id,
             })
@@ -751,7 +851,8 @@
 
           if (dbErr) {
             state.audioUploadStatus =
-              'Datei hochgeladen, aber Eintrag in Supabase fehlgeschlagen: ' + (dbErr.message || 'DB-Fehler');
+              'Datei hochgeladen, aber Eintrag in Supabase fehlgeschlagen: ' +
+              (dbErr.message || 'DB-Fehler');
             state.uploadingAudio = false;
             render();
             return;
@@ -763,103 +864,47 @@
             .eq('id', state.songDetail.id);
 
           state.uploadTrackName = '';
-          state.audioUploadStatus =
-            '„' + customDisplayName + '“ (' + formatFileTypeLabel(state.uploadTrackType || 'mix') + ') hochgeladen.';
+          state.audioUploadStatus = 'Erfolgreich hochgeladen.';
           state.uploadingAudio = false;
-          await loadSongDetail(state.songDetail.id);
+          await loadSongDetail(state.songDetail.id, true);
           await loadSongs();
           if (inserted && inserted.id) {
             await requestAudioPlay(inserted.id);
           }
+          setTimeout(() => {
+            state.audioUploadStatus = null;
+            render();
+          }, 2500);
         } catch (err) {
           state.audioUploadStatus =
-            'Unerwarteter Fehler beim Upload: ' + (err && err.message ? err.message : 'Unbekannt');
+            'Fehler beim Upload: ' + (err && err.message ? err.message : 'Unbekannt');
           state.uploadingAudio = false;
-          render();
-        }
-      }
-
-      async function seekAudioTo(seconds) {
-        const targetSec = Math.max(0, Number(seconds) || 0);
-        const targetTrack =
-          state.audioFiles.find((a) => a.id === state.activeAudioId) || getNewestMainTrack();
-
-        if (!targetTrack) {
-          const input = document.getElementById('comment-time-input');
-          if (input) input.value = formatTimecode(targetSec);
-          return;
-        }
-
-        const audioEl = document.getElementById('studio-audio-el');
-        if (audioEl) {
-          audioEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }
-
-        if (state.activeAudioId === targetTrack.id && state.activePlayUrl) {
-          applyAudioSeekAndPlay(targetSec);
-        } else {
-          await requestAudioPlay(targetTrack.id, targetSec);
-        }
-      }
-
-      async function handleNameLogin(rawName) {
-        if (!sb) return;
-        const name = String(rawName || '').trim();
-        if (!name) return;
-        state.loginLoading = true;
-        state.error = null;
-        render();
-
-        try {
-          const res = await fetch('/api/audio', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-supabase-anon-key': SUPABASE_PUBLISHABLE_KEY,
-            },
-            body: JSON.stringify({ action: 'name-login', name }),
-          });
-          const json = await res.json().catch(() => ({}));
-          if (!res.ok || !json.tokenHash) {
-            state.error = json.error || 'Anmeldung mit Namen fehlgeschlagen.';
-            state.loginLoading = false;
-            render();
-            return;
-          }
-
-          const { error } = await sb.auth.verifyOtp({
-            token_hash: json.tokenHash,
-            type: json.type || 'magiclink',
-          });
-          if (error) {
-            state.error = 'Anmeldung fehlgeschlagen: ' + (error.message || 'Unbekannt');
-            state.loginLoading = false;
-            render();
-            return;
-          }
-
-          state.loginLoading = false;
-        } catch {
-          state.error = 'Netzwerkfehler bei der Anmeldung.';
-          state.loginLoading = false;
           render();
         }
       }
 
       function renderLogin() {
-        const quickNames = ['Jan', 'Darius', 'Ben', 'Julius'];
+        const isAdminTab = state.loginTab === 'admin';
         return `
           <div class="flex min-h-screen items-center justify-center p-6">
-            <div class="w-full max-w-md rounded-xl border border-[#F2C879]/35 bg-[#17120E] p-8 shadow-2xl">
+            <div class="w-full max-w-md rounded-xl border border-[#F2C879]/35 bg-[#17120E] p-7 shadow-2xl sm:p-8">
               <p class="font-mono-tabular text-xs font-semibold uppercase tracking-wider text-[#FFD166]">Digitales Band-Studio</p>
               <h1 class="mt-2 font-display text-3xl font-bold text-[#FFF8EE]">The Funk Messengers</h1>
-              <p class="mt-2 text-sm text-[#D4C4B0]">
-                ${
-                  state.loginMode === 'name'
-                    ? 'Tippe einfach auf deinen Namen oder gib ihn ein.'
-                    : 'Mit E-Mail-Adresse und Passwort anmelden.'
-                }
-              </p>
+
+              <div class="mt-6 grid grid-cols-2 gap-1 rounded-lg border border-[#F2C879]/25 bg-[#0B0807] p-1">
+                <button type="button" data-login-tab="admin"
+                  class="rounded-md py-2 text-xs font-bold transition-colors ${
+                    isAdminTab ? 'bg-[#F07828] text-[#090706]' : 'text-[#D4C4B0] hover:text-[#FFF8EE]'
+                  }">
+                  Admin
+                </button>
+                <button type="button" data-login-tab="guest"
+                  class="rounded-md py-2 text-xs font-bold transition-colors ${
+                    !isAdminTab ? 'bg-[#F07828] text-[#090706]' : 'text-[#D4C4B0] hover:text-[#FFF8EE]'
+                  }">
+                  Gast
+                </button>
+              </div>
 
               ${
                 state.error
@@ -868,62 +913,53 @@
               }
 
               ${
-                state.loginMode === 'name'
-                  ? `<div class="mt-6 space-y-5">
-                      <div class="grid grid-cols-2 gap-2.5">
-                        ${quickNames
-                          .map(
-                            (n) => `
-                          <button type="button" data-quick-name="${escapeHtml(n)}" ${state.loginLoading ? 'disabled' : ''}
-                            class="rounded-xl border border-[#F2C879]/35 bg-[#0B0807] px-4 py-3.5 text-base font-bold text-[#FFF8EE] transition-colors hover:border-[#FFD166] hover:bg-[#231B15] hover:text-[#FFD166] disabled:opacity-50">
-                            ${escapeHtml(n)}
-                          </button>
-                        `
-                          )
-                          .join('')}
-                      </div>
-
-                      <form id="name-login-form" class="space-y-3 border-t border-[#F2C879]/20 pt-5">
-                        <div>
-                          <label class="block text-xs font-semibold text-[#D4C4B0]">Oder Namen eingeben</label>
-                          <div class="mt-1.5 flex gap-2">
-                            <input id="login-name-input" type="text" required placeholder="Dein Name..."
-                              class="min-w-0 flex-1 rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3.5 py-2.5 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
-                            <button type="submit" ${state.loginLoading ? 'disabled' : ''}
-                              class="whitespace-nowrap rounded-lg bg-[#F07828] px-4 py-2.5 text-sm font-bold text-[#090706] hover:bg-[#FF8E42] disabled:opacity-60">
-                              ${state.loginLoading ? 'Lädt...' : 'Rein'}
-                            </button>
-                          </div>
-                        </div>
-                      </form>
-                    </div>`
-                  : `<form id="login-form" class="mt-6 space-y-4">
+                isAdminTab
+                  ? `<form id="admin-login-form" class="mt-6 space-y-4">
                       <div>
                         <label class="block text-xs font-semibold text-[#FFF8EE]">E-Mail-Adresse</label>
-                        <input id="login-email" type="email" required placeholder="name@band.de"
+                        <input id="admin-email" type="email" required placeholder="deine@email.de"
                           class="mt-1.5 w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3.5 py-2.5 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
                       </div>
                       <div>
                         <label class="block text-xs font-semibold text-[#FFF8EE]">Passwort</label>
-                        <input id="login-password" type="password" required placeholder="••••••••"
+                        <input id="admin-password" type="password" required placeholder="••••••••"
                           class="mt-1.5 w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3.5 py-2.5 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
                       </div>
-                      <button type="submit"
-                        class="w-full rounded-lg bg-[#F07828] px-4 py-2.5 text-sm font-bold text-[#090706] hover:bg-[#FF8E42]">
-                        Im Studio anmelden
+                      <button type="submit" ${state.loginLoading ? 'disabled' : ''}
+                        class="w-full rounded-lg bg-[#F07828] px-4 py-2.5 text-sm font-bold text-[#090706] hover:bg-[#FF8E42] disabled:opacity-60">
+                        ${state.loginLoading ? 'Wird angemeldet...' : 'Als Admin anmelden'}
                       </button>
                     </form>`
-              }
+                  : `<div class="mt-6 space-y-5">
+                      <button id="enter-guest-direct" type="button" ${state.loginLoading ? 'disabled' : ''}
+                        class="w-full rounded-lg bg-[#F07828] px-4 py-3 text-sm font-bold text-[#090706] hover:bg-[#FF8E42] disabled:opacity-60">
+                        Einfach als Gast reingehen
+                      </button>
 
-              <div class="mt-6 border-t border-[#F2C879]/15 pt-4 text-center">
-                <button id="toggle-login-mode" type="button" class="text-xs font-medium text-[#A89680] hover:text-[#FFD166]">
-                  ${
-                    state.loginMode === 'name'
-                      ? 'Stattdessen mit E-Mail & Passwort anmelden'
-                      : 'Zurück zur schnellen Namens-Anmeldung'
-                  }
-                </button>
-              </div>
+                      <div class="relative flex items-center py-1">
+                        <div class="flex-grow border-t border-[#F2C879]/20"></div>
+                        <span class="mx-3 shrink text-xs text-[#A89680]">oder mit Login &amp; Passwort</span>
+                        <div class="flex-grow border-t border-[#F2C879]/20"></div>
+                      </div>
+
+                      <form id="guest-login-form" class="space-y-3.5">
+                        <div>
+                          <label class="block text-xs font-semibold text-[#FFF8EE]">Login (E-Mail)</label>
+                          <input id="guest-email" type="email" required placeholder="gast@band.de"
+                            class="mt-1.5 w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3.5 py-2.5 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
+                        </div>
+                        <div>
+                          <label class="block text-xs font-semibold text-[#FFF8EE]">Passwort</label>
+                          <input id="guest-password" type="password" required placeholder="••••••••"
+                            class="mt-1.5 w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3.5 py-2.5 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
+                        </div>
+                        <button type="submit" ${state.loginLoading ? 'disabled' : ''}
+                          class="w-full rounded-lg border border-[#F2C879]/35 bg-[#231B15] px-4 py-2.5 text-sm font-semibold text-[#FFF8EE] hover:border-[#FFD166] disabled:opacity-60">
+                          ${state.loginLoading ? 'Wird angemeldet...' : 'Als Gast anmelden'}
+                        </button>
+                      </form>
+                    </div>`
+              }
             </div>
           </div>
         `;
@@ -935,10 +971,10 @@
             <div class="w-full max-w-md rounded-xl border border-[#F2C879]/35 bg-[#17120E] p-8">
               <h1 class="font-display text-2xl font-bold text-[#FFF8EE]">Kein Band-Zugriff</h1>
               <p class="mt-3 text-sm text-[#D4C4B0]">
-                Du bist angemeldet als <strong class="text-[#FFF8EE]">${escapeHtml(state.session.user.email)}</strong>, aber dein Account ist noch nicht in <code class="text-[#FFD166]">band_members</code> hinterlegt.
+                Dein Account <strong class="text-[#FFF8EE]">${escapeHtml(state.session.user.email)}</strong> ist noch nicht in <code class="text-[#FFD166]">band_members</code> hinterlegt.
               </p>
               <button id="logout-btn" class="mt-6 rounded-lg border border-[#F2C879]/35 bg-[#231B15] px-4 py-2 text-sm font-semibold text-[#FFF8EE] hover:border-[#FFD166]">
-                Abmelden
+                Zurück zum Login
               </button>
             </div>
           </div>
@@ -946,31 +982,28 @@
       }
 
       function renderSongsView() {
+        const admin = isAdmin();
         const q = state.searchQuery.trim().toLowerCase();
         const filtered = q
-          ? state.songs.filter(
-              (s) =>
-                s.title.toLowerCase().includes(q) ||
-                (s.status || '').toLowerCase().includes(q) ||
-                memberName(s.created_by).toLowerCase().includes(q)
-            )
+          ? state.songs.filter((s) => s.title.toLowerCase().includes(q))
           : state.songs;
 
         return `
           <div class="space-y-6">
-            <div class="flex flex-col gap-4 border-b border-[#F2C879]/25 pb-6 sm:flex-row sm:items-end sm:justify-between">
+            <div class="flex flex-col gap-4 border-b border-[#F2C879]/25 pb-5 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <h1 class="font-display text-3xl font-bold text-[#FFF8EE] sm:text-4xl">Songs &amp; Sessions</h1>
-                <p class="mt-1 text-sm text-[#D4C4B0]">
-                  <span class="font-mono-tabular font-semibold text-[#FFD166]">${state.songs.length}</span> Songs im Band-Archiv
-                </p>
+                <h1 class="font-display text-3xl font-bold text-[#FFF8EE] sm:text-4xl">Songs</h1>
               </div>
               <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
                 <input id="song-search" type="search" value="${escapeHtml(state.searchQuery)}" placeholder="Song suchen..."
                   class="w-full rounded-lg border border-[#F2C879]/35 bg-[#17120E] px-3.5 py-2.5 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none sm:w-64" />
-                <button id="open-create-song" class="whitespace-nowrap rounded-lg bg-[#F07828] px-4 py-2.5 text-sm font-bold text-[#090706] hover:bg-[#FF8E42]">
-                  + Neuer Song
-                </button>
+                ${
+                  admin
+                    ? `<button id="open-create-song" class="whitespace-nowrap rounded-lg bg-[#F07828] px-4 py-2.5 text-sm font-bold text-[#090706] hover:bg-[#FF8E42]">
+                        + Neuer Song
+                      </button>`
+                    : ''
+                }
               </div>
             </div>
 
@@ -980,29 +1013,35 @@
                 : filtered.length === 0
                 ? `<div class="rounded-xl border border-[#F2C879]/25 bg-[#17120E] p-10 text-center">
                     <p class="font-display text-xl text-[#FFF8EE]">${q ? 'Keine passenden Songs gefunden' : 'Noch keine Songs im Studio'}</p>
-                    <p class="mt-2 text-sm text-[#D4C4B0]">Lege den ersten Song an, um Songstruktur, Mixe, Pilotspuren und Ideen zu sammeln.</p>
                   </div>`
                 : `<div class="divide-y divide-[#F2C879]/20 overflow-hidden rounded-xl border border-[#F2C879]/30 bg-[#17120E]">
                     ${filtered
                       .map(
                         (song, idx) => `
-                        <div class="flex flex-col justify-between gap-3 px-5 py-4 transition-colors hover:bg-[#221A14] sm:flex-row sm:items-center">
-                          <button data-open-song="${escapeHtml(song.id)}" class="flex min-w-0 flex-1 items-start gap-4 text-left">
-                            <span class="font-mono-tabular mt-0.5 text-sm font-semibold text-[#A89680]">${String(idx + 1).padStart(2, '0')}</span>
-                            <div class="min-w-0">
-                              <span class="font-display text-xl font-bold text-[#FFF8EE]">${escapeHtml(song.title)}</span>
-                              <p class="mt-1 text-xs text-[#D4C4B0]">
-                                <span class="font-semibold text-[#FFD166]">${escapeHtml(song.status)}</span>
-                                · <span class="font-mono-tabular">${song.audio_count} Tracks</span>
-                                · ${escapeHtml(formatDate(song.updated_at || song.created_at))} · ${escapeHtml(memberName(song.created_by))}
-                              </p>
-                            </div>
+                        <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4 transition-colors hover:bg-[#221A14]">
+                          <button data-open-song="${escapeHtml(song.id)}" class="flex min-w-0 flex-1 items-center gap-4 text-left">
+                            <span class="font-mono-tabular text-sm font-semibold text-[#A89680]">${String(idx + 1).padStart(2, '0')}</span>
+                            <span class="truncate font-display text-xl font-bold text-[#FFF8EE]">${escapeHtml(song.title)}</span>
+                            ${
+                              song.audio_count > 0
+                                ? `<span class="font-mono-tabular shrink-0 rounded-md border border-[#F2C879]/25 bg-[#0B0807] px-2 py-0.5 text-xs text-[#D4C4B0]">${song.audio_count} ${song.audio_count === 1 ? 'Spur' : 'Spuren'}</span>`
+                                : ''
+                            }
                           </button>
-                          <div class="flex items-center gap-2 pl-8 sm:pl-0">
-                            <button data-open-song="${escapeHtml(song.id)}" class="rounded-lg border border-[#F2C879]/35 bg-[#231B15] px-3.5 py-1.5 text-xs font-semibold text-[#FFF8EE] hover:border-[#FFD166]">Öffnen</button>
-                            <button data-edit-song="${escapeHtml(song.id)}" class="rounded-lg border border-[#F2C879]/25 px-2.5 py-1.5 text-xs font-medium text-[#D4C4B0] hover:text-[#FFF8EE]">Bearbeiten</button>
-                            <button data-delete-song="${escapeHtml(song.id)}" class="rounded-lg border border-red-400/35 px-2.5 py-1.5 text-xs font-medium text-red-200 hover:bg-red-950/60">Löschen</button>
-                          </div>
+                          ${
+                            admin
+                              ? state.confirmDeleteSongId === song.id
+                                ? `<div class="flex items-center gap-2">
+                                    <span class="text-xs text-red-200">Löschen?</span>
+                                    <button data-confirm-delete-song="${escapeHtml(song.id)}" class="rounded-md bg-red-600 px-2.5 py-1 text-xs font-bold text-white">Ja</button>
+                                    <button id="cancel-delete-song" class="rounded-md border border-[#F2C879]/30 px-2.5 py-1 text-xs text-[#D4C4B0]">Nein</button>
+                                  </div>`
+                                : `<div class="flex items-center gap-2">
+                                    <button data-edit-song="${escapeHtml(song.id)}" class="rounded-lg border border-[#F2C879]/25 px-2.5 py-1.5 text-xs font-medium text-[#D4C4B0] hover:text-[#FFF8EE]">Umbenennen</button>
+                                    <button data-ask-delete-song="${escapeHtml(song.id)}" class="rounded-lg border border-red-400/35 px-2.5 py-1.5 text-xs font-medium text-red-200 hover:bg-red-950/60">Löschen</button>
+                                  </div>`
+                              : ''
+                          }
                         </div>
                       `
                       )
@@ -1013,7 +1052,188 @@
         `;
       }
 
+      function renderTracksDrawer() {
+        const admin = isAdmin();
+        const filters = [
+          { key: 'all', label: 'Alle (' + state.audioFiles.length + ')' },
+          {
+            key: 'demo_pilot',
+            label:
+              'Demo-Pilotspur (' +
+              state.audioFiles.filter((a) => parseTrackMeta(a).categoryKey === 'demo_pilot').length +
+              ')',
+          },
+          {
+            key: 'instrument',
+            label:
+              'Instrumente (' +
+              state.audioFiles.filter((a) => parseTrackMeta(a).categoryKey === 'instrument').length +
+              ')',
+          },
+          {
+            key: 'take',
+            label:
+              'Takes (' +
+              state.audioFiles.filter((a) => parseTrackMeta(a).categoryKey === 'take').length +
+              ')',
+          },
+        ];
+
+        const visibleTracks =
+          state.trackCategoryFilter === 'all'
+            ? state.audioFiles
+            : state.audioFiles.filter(
+                (a) => parseTrackMeta(a).categoryKey === state.trackCategoryFilter
+              );
+
+        return `
+          <div class="mt-4 space-y-4 border-t border-[#F2C879]/20 pt-4">
+            <div class="flex flex-wrap items-center gap-1.5">
+              ${filters
+                .map(
+                  (f) => `
+                <button type="button" data-track-filter="${f.key}"
+                  class="rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    state.trackCategoryFilter === f.key
+                      ? 'bg-[#F07828] text-[#090706]'
+                      : 'border border-[#F2C879]/25 bg-[#0B0807] text-[#D4C4B0] hover:text-[#FFF8EE]'
+                  }">
+                  ${escapeHtml(f.label)}
+                </button>
+              `
+                )
+                .join('')}
+            </div>
+
+            <div class="divide-y divide-[#F2C879]/15 overflow-hidden rounded-xl border border-[#F2C879]/25 bg-[#0B0807]">
+              ${
+                visibleTracks.length === 0
+                  ? `<p class="p-4 text-center text-xs text-[#A89680]">Keine Spuren in dieser Kategorie.</p>`
+                  : visibleTracks
+                      .map((a) => {
+                        const meta = parseTrackMeta(a);
+                        const isActive = state.activeAudioId === a.id;
+                        const isEditing = state.editingAudioId === a.id;
+                        const isConfirmDel = state.confirmDeleteAudioId === a.id;
+                        return `
+                          <div class="px-4 py-3 transition-colors ${
+                            isActive ? 'border-l-4 border-[#FFD166] bg-[#221912]' : 'hover:bg-[#16110D]'
+                          }">
+                            ${
+                              isEditing
+                                ? `<form data-edit-audio-form="${escapeHtml(a.id)}" class="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                                    <input id="edit-audio-name-input" type="text" required value="${escapeHtml(state.editAudioName)}"
+                                      class="rounded-lg border border-[#FFD166] bg-[#0B0807] px-3 py-1.5 text-xs text-[#FFF8EE] focus:outline-none sm:col-span-5" />
+                                    <select id="edit-audio-type-select" class="rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-2.5 py-1.5 text-xs text-[#FFF8EE] sm:col-span-3">
+                                      <option value="reference" ${state.editAudioType === 'reference' ? 'selected' : ''}>Demo-Pilotspur</option>
+                                      <option value="stem" ${state.editAudioType === 'stem' ? 'selected' : ''}>Instrument-Pilotspur</option>
+                                      <option value="demo" ${state.editAudioType === 'demo' ? 'selected' : ''}>Take</option>
+                                    </select>
+                                    <select id="edit-audio-inst-select" ${state.editAudioType === 'reference' ? 'disabled' : ''} class="rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-2.5 py-1.5 text-xs text-[#FFF8EE] disabled:opacity-40 sm:col-span-2">
+                                      ${INSTRUMENTS.map(
+                                        (inst) =>
+                                          `<option value="${escapeHtml(inst)}" ${state.editAudioInstrument === inst ? 'selected' : ''}>${escapeHtml(inst)}</option>`
+                                      ).join('')}
+                                    </select>
+                                    <div class="flex items-center justify-end gap-1.5 sm:col-span-2">
+                                      <button type="submit" class="rounded-md bg-[#F07828] px-2.5 py-1.5 text-xs font-bold text-[#090706]">OK</button>
+                                      <button type="button" id="cancel-edit-audio" class="rounded-md border border-[#F2C879]/30 px-2 py-1.5 text-xs text-[#D4C4B0]">✕</button>
+                                    </div>
+                                  </form>`
+                                : `<div class="flex flex-wrap items-center justify-between gap-3">
+                                    <button type="button" data-play-audio="${escapeHtml(a.id)}" class="flex min-w-0 flex-1 items-center gap-3 text-left">
+                                      <span class="text-xs font-bold ${isActive ? 'text-[#FFD166]' : 'text-[#A89680]'}">▶</span>
+                                      <div class="min-w-0">
+                                        <p class="truncate text-sm font-semibold ${isActive ? 'text-[#FFD166]' : 'text-[#FFF8EE]'}">
+                                          ${escapeHtml(meta.displayName)}
+                                        </p>
+                                        <p class="text-xs text-[#D4C4B0]">
+                                          ${escapeHtml(meta.categoryLabel)}${a.duration_seconds ? ' · ' + formatTimecode(a.duration_seconds) : ''}
+                                        </p>
+                                      </div>
+                                    </button>
+                                    <div class="flex items-center gap-1.5">
+                                      <button type="button" data-download-audio="${escapeHtml(a.id)}"
+                                        class="rounded-md border border-[#F2C879]/30 bg-[#17120E] px-2.5 py-1 text-xs font-medium text-[#FFF8EE] hover:border-[#FFD166]">
+                                        Download
+                                      </button>
+                                      ${
+                                        admin
+                                          ? isConfirmDel
+                                            ? `<button type="button" data-confirm-delete-audio="${escapeHtml(a.id)}" class="rounded-md bg-red-600 px-2 py-1 text-xs font-bold text-white">Ja</button>
+                                               <button type="button" id="cancel-delete-audio" class="rounded-md border border-[#F2C879]/30 px-2 py-1 text-xs text-[#D4C4B0]">Nein</button>`
+                                            : `<button type="button" data-edit-audio="${escapeHtml(a.id)}"
+                                                class="rounded-md border border-[#F2C879]/25 bg-[#17120E] px-2 py-1 text-xs text-[#D4C4B0] hover:border-[#FFD166] hover:text-[#FFF8EE]">
+                                                Kategorie
+                                              </button>
+                                              <button type="button" data-ask-delete-audio="${escapeHtml(a.id)}"
+                                                class="rounded-md px-2 py-1 text-xs font-medium text-red-200 hover:bg-red-950/60">
+                                                Löschen
+                                              </button>`
+                                          : ''
+                                      }
+                                    </div>
+                                  </div>`
+                            }
+                          </div>
+                        `;
+                      })
+                      .join('')
+              }
+            </div>
+
+            ${
+              admin
+                ? `<div class="space-y-3 rounded-xl border border-[#F2C879]/25 bg-[#0B0807] p-4">
+                    <p class="text-xs font-bold uppercase tracking-wider text-[#FFD166]">Spur oder Take hochladen</p>
+                    <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <div>
+                        <label class="mb-1 block text-xs font-semibold text-[#D4C4B0]">Kategorie</label>
+                        <select id="upload-track-type" class="w-full rounded-lg border border-[#F2C879]/35 bg-[#17120E] px-3 py-2 text-xs font-medium text-[#FFF8EE] focus:border-[#FFD166] focus:outline-none">
+                          <option value="reference" ${state.uploadTrackType === 'reference' ? 'selected' : ''}>Demo-Pilotspur</option>
+                          <option value="stem" ${state.uploadTrackType === 'stem' ? 'selected' : ''}>Instrument-Pilotspur</option>
+                          <option value="demo" ${state.uploadTrackType === 'demo' ? 'selected' : ''}>Take</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label class="mb-1 block text-xs font-semibold text-[#D4C4B0]">Instrument</label>
+                        <select id="upload-track-instrument" ${state.uploadTrackType === 'reference' ? 'disabled' : ''}
+                          class="w-full rounded-lg border border-[#F2C879]/35 bg-[#17120E] px-3 py-2 text-xs font-medium text-[#FFF8EE] focus:border-[#FFD166] focus:outline-none disabled:opacity-40">
+                          ${INSTRUMENTS.map(
+                            (inst) =>
+                              `<option value="${escapeHtml(inst)}" ${state.uploadInstrument === inst ? 'selected' : ''}>${escapeHtml(inst)}</option>`
+                          ).join('')}
+                        </select>
+                      </div>
+                      <div>
+                        <label class="mb-1 block text-xs font-semibold text-[#D4C4B0]">Name (optional)</label>
+                        <input id="upload-track-name" type="text" value="${escapeHtml(state.uploadTrackName)}"
+                          placeholder="z. B. Take 2, Refrain..."
+                          class="w-full rounded-lg border border-[#F2C879]/35 bg-[#17120E] px-3 py-2 text-xs text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
+                      </div>
+                    </div>
+                    <input id="audio-file-input" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac,.aiff" class="hidden" />
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <span class="text-xs text-[#A89680]">MP3, WAV, M4A, FLAC, AIFF, OGG</span>
+                      <button id="trigger-audio-upload" type="button" ${state.uploadingAudio ? 'disabled' : ''}
+                        class="rounded-lg bg-[#F07828] px-4 py-2 text-xs font-bold text-[#090706] hover:bg-[#FF8E42] disabled:opacity-60">
+                        ${state.uploadingAudio ? 'Lädt hoch...' : '+ Audio hochladen'}
+                      </button>
+                    </div>
+                    ${
+                      state.audioUploadStatus
+                        ? `<p class="rounded-lg border border-[#FFD166]/45 bg-[#17120E] px-3 py-2 text-xs text-[#FFF8EE]">${escapeHtml(state.audioUploadStatus)}</p>`
+                        : ''
+                    }
+                  </div>`
+                : ''
+            }
+          </div>
+        `;
+      }
+
       function renderStructureSection() {
+        const admin = isAdmin();
         const groups = state.structurePattern.trim().toUpperCase().split(/\s+/).filter(Boolean);
         const usedLetters = Array.from(
           new Set(state.structurePattern.toUpperCase().replace(/[^A-Z]/g, '').split(''))
@@ -1031,23 +1251,27 @@
           <section class="rounded-xl border border-[#F2C879]/35 bg-[#17120E] p-5 sm:p-7">
             <div class="flex items-center justify-between gap-3">
               <h2 class="font-display text-lg font-bold tracking-wide text-[#FFF8EE] sm:text-xl">Songstruktur</h2>
-              <div class="flex items-center gap-2">
-                ${
-                  state.structureSavedMsg
-                    ? `<span class="text-xs font-semibold text-emerald-300">✓ Gespeichert</span>`
-                    : ''
-                }
-                <button id="toggle-structure-edit" type="button"
-                  class="rounded-lg border border-[#F2C879]/35 bg-[#231B15] px-3 py-1.5 text-xs font-semibold text-[#FFF8EE] hover:border-[#FFD166]">
-                  ${state.structureEditing ? 'Fertig' : 'Bearbeiten'}
-                </button>
-              </div>
+              ${
+                admin
+                  ? `<div class="flex items-center gap-2">
+                      ${
+                        state.structureSavedMsg
+                          ? `<span class="text-xs font-semibold text-emerald-300">✓ Gespeichert</span>`
+                          : ''
+                      }
+                      <button id="toggle-structure-edit" type="button"
+                        class="rounded-lg border border-[#F2C879]/35 bg-[#231B15] px-3 py-1.5 text-xs font-semibold text-[#FFF8EE] hover:border-[#FFD166]">
+                        ${state.structureEditing ? 'Fertig' : 'Anpassen'}
+                      </button>
+                    </div>`
+                  : ''
+              }
             </div>
 
             <div class="mt-4 rounded-xl border border-[#F2C879]/25 bg-[#0B0807] p-5 sm:p-6">
               ${
                 groups.length === 0
-                  ? `<p class="py-2 text-center text-sm text-[#A89680]">Noch keine Struktur eingetragen (z. B. <span class="font-mono-tabular font-semibold text-[#FFD166]">AAAA BB AAAA BBB CC D AAA</span>)</p>`
+                  ? `<p class="py-2 text-center text-sm text-[#A89680]">Noch keine Struktur eingetragen.</p>`
                   : `<div class="flex flex-wrap items-center gap-x-6 gap-y-4">
                       ${groups
                         .map(
@@ -1058,10 +1282,7 @@
                             .map((ch) => {
                               const cls = BLOCK_COLORS[ch] || 'border-[#F2C879]/50 bg-[#261E18] text-[#FFF8EE]';
                               const desc = state.structureLegend[ch] ? ch + ': ' + state.structureLegend[ch] : ch;
-                              return `<span title="${escapeHtml(desc)}" class="font-mono-tabular inline-flex h-12 min-w-[2.75rem] items-center justify-center rounded-lg border-2 px-2 text-xl font-bold shadow-sm sm:h-14 sm:min-w-[3.25rem] sm:text-2xl">${escapeHtml(ch)}</span>`.replace(
-                                'class="font-mono-tabular',
-                                'class="' + cls + ' font-mono-tabular'
-                              );
+                              return `<span title="${escapeHtml(desc)}" class="${cls} font-mono-tabular inline-flex h-12 min-w-[2.75rem] items-center justify-center rounded-lg border-2 px-2 text-xl font-bold shadow-sm sm:h-14 sm:min-w-[3.25rem] sm:text-2xl">${escapeHtml(ch)}</span>`;
                             })
                             .join('')}
                         </div>
@@ -1079,7 +1300,7 @@
             }
 
             ${
-              state.structureEditing
+              admin && state.structureEditing
                 ? `<div class="mt-4 space-y-3 border-t border-[#F2C879]/20 pt-4">
                     <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center">
                       <input id="struct-pattern-input" type="text" value="${escapeHtml(state.structurePattern)}"
@@ -1111,340 +1332,88 @@
         `;
       }
 
-      function renderAudioListHtml(items, emptyText) {
-        if (items.length === 0) {
-          return `<p class="p-5 text-center text-sm text-[#D4C4B0]">${escapeHtml(emptyText)}</p>`;
-        }
-        return items
-          .map((a) => {
-            const isActive = state.activeAudioId === a.id;
-            const isRenaming = state.renamingAudioId === a.id;
-            return `
-              <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-colors ${
-                isActive ? 'border-l-4 border-[#FFD166] bg-[#241B14]' : 'hover:bg-[#1E1712]'
-              }">
-                ${
-                  isRenaming
-                    ? `<form data-rename-form="${escapeHtml(a.id)}" class="flex w-full flex-wrap items-center gap-2">
-                        <input id="rename-audio-input" type="text" required value="${escapeHtml(state.renameAudioValue)}"
-                          class="min-w-0 flex-1 rounded-lg border border-[#FFD166] bg-[#0B0807] px-3 py-1.5 text-sm text-[#FFF8EE] focus:outline-none" />
-                        <button type="submit" class="rounded-lg bg-[#F07828] px-3 py-1.5 text-xs font-bold text-[#090706]">Speichern</button>
-                        <button type="button" id="cancel-rename-audio" class="rounded-lg border border-[#F2C879]/30 px-2.5 py-1.5 text-xs text-[#D4C4B0]">Abbrechen</button>
-                      </form>`
-                    : `<button data-play-audio="${escapeHtml(a.id)}" class="min-w-0 flex-1 text-left">
-                        <p class="truncate text-sm font-semibold ${isActive ? 'text-[#FFD166]' : 'text-[#FFF8EE]'}">▶ ${escapeHtml(a.file_name)}</p>
-                        <p class="mt-0.5 text-xs text-[#D4C4B0]">
-                          <span class="font-medium text-[#FFD166]/90">${escapeHtml(formatFileTypeLabel(a.file_type))}</span>
-                          ${a.duration_seconds ? ' · ' + formatTimecode(a.duration_seconds) : ''}
-                          · ${escapeHtml(memberName(a.uploaded_by))}
-                        </p>
-                      </button>
-                      <div class="flex items-center gap-1.5">
-                        <button data-rename-audio="${escapeHtml(a.id)}"
-                          class="rounded-md border border-[#F2C879]/25 bg-[#0B0807] px-2 py-1 text-xs text-[#D4C4B0] hover:border-[#FFD166] hover:text-[#FFF8EE]">
-                          Name
-                        </button>
-                        <button data-download-audio="${escapeHtml(a.id)}"
-                          class="rounded-md border border-[#F2C879]/30 bg-[#0B0807] px-2.5 py-1 text-xs font-medium text-[#FFF8EE] hover:border-[#FFD166]">
-                          Download
-                        </button>
-                        <button data-delete-audio="${escapeHtml(a.id)}"
-                          class="rounded-md px-2 py-1 text-xs font-medium text-red-200 hover:bg-red-950/60">
-                          Löschen
-                        </button>
-                      </div>`
-                }
-              </div>
-            `;
-          })
-          .join('');
-      }
-
       function renderSongDetailView() {
         const song = state.songDetail;
         if (!song) return `<div class="p-8 text-center text-sm text-[#D4C4B0]">Song wird geladen...</div>`;
 
-        const newestTrack = getNewestMainTrack();
-        const activeAudio = state.audioFiles.find((a) => a.id === state.activeAudioId) || newestTrack || null;
-        const isPlayingNewest = Boolean(activeAudio && newestTrack && activeAudio.id === newestTrack.id);
-
-        const pilotTracks = state.audioFiles.filter(
-          (a) => a.file_type === 'reference' || a.file_type === 'Pilotspur'
-        );
-        const altTracks = state.audioFiles.filter(
-          (a) =>
-            a.file_type === 'demo' ||
-            a.file_type === 'Alternativer Take' ||
-            a.file_type === 'Demo'
-        );
-        const mainMixTracks = state.audioFiles.filter(
-          (a) =>
-            a.file_type !== 'reference' &&
-            a.file_type !== 'Pilotspur' &&
-            a.file_type !== 'demo' &&
-            a.file_type !== 'Alternativer Take' &&
-            a.file_type !== 'Demo'
-        );
-        const regularIdeas = state.ideas.filter((i) => i.title !== SONG_STRUCTURE_TITLE);
-
-        let filteredComments = state.comments;
-        if (state.commentFilter === 'timed') {
-          filteredComments = filteredComments
-            .filter((c) => c.timestamp_seconds !== null)
-            .sort((a, b) => (a.timestamp_seconds || 0) - (b.timestamp_seconds || 0));
-        } else if (state.commentFilter === 'general') {
-          filteredComments = filteredComments.filter((c) => c.timestamp_seconds === null);
-        }
+        const admin = isAdmin();
+        const defaultDemo = getDefaultDemoTrack(state.audioFiles);
+        const activeAudio =
+          state.audioFiles.find((a) => a.id === state.activeAudioId) || defaultDemo || null;
+        const activeMeta = activeAudio ? parseTrackMeta(activeAudio) : null;
+        const isPlayingDefault = Boolean(activeAudio && defaultDemo && activeAudio.id === defaultDemo.id);
 
         return `
-          <div class="space-y-8">
+          <div class="space-y-6">
             <div>
               <button id="back-to-songs" class="text-sm font-semibold text-[#D4C4B0] hover:text-[#FFD166]">← Alle Songs</button>
-              <div class="mt-4 flex flex-col gap-4 border-b border-[#F2C879]/25 pb-5 sm:flex-row sm:items-end sm:justify-between">
-                <div>
-                  <h1 class="font-display text-3xl font-bold text-[#FFF8EE] sm:text-4xl">${escapeHtml(song.title)}</h1>
-                  <p class="mt-1.5 text-xs text-[#D4C4B0]">
-                    <span class="font-semibold text-[#FFD166]">${escapeHtml(song.status)}</span>
-                    · ${escapeHtml(memberName(song.created_by))}
-                    · Aktualisiert ${escapeHtml(formatDateTime(song.updated_at || song.created_at))}
-                  </p>
-                </div>
-                <div class="flex items-center gap-2">
-                  <button data-edit-song="${escapeHtml(song.id)}" class="rounded-lg border border-[#F2C879]/35 bg-[#17120E] px-3 py-1.5 text-xs font-semibold text-[#FFF8EE] hover:border-[#FFD166]">Bearbeiten</button>
-                  <button data-delete-song="${escapeHtml(song.id)}" class="rounded-lg border border-red-400/40 bg-[#17120E] px-3 py-1.5 text-xs font-semibold text-red-200 hover:bg-red-950/60">Löschen</button>
-                </div>
+              <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <h1 class="font-display text-3xl font-bold text-[#FFF8EE] sm:text-4xl">${escapeHtml(song.title)}</h1>
+                ${
+                  admin
+                    ? state.confirmDeleteSongId === song.id
+                      ? `<div class="flex items-center gap-2">
+                          <span class="text-xs text-red-200">Song löschen?</span>
+                          <button data-confirm-delete-song="${escapeHtml(song.id)}" class="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white">Ja</button>
+                          <button id="cancel-delete-song" class="rounded-lg border border-[#F2C879]/35 px-3 py-1.5 text-xs text-[#D4C4B0]">Nein</button>
+                        </div>`
+                      : `<div class="flex items-center gap-2">
+                          <button data-edit-song="${escapeHtml(song.id)}" class="rounded-lg border border-[#F2C879]/35 bg-[#17120E] px-3 py-1.5 text-xs font-semibold text-[#FFF8EE] hover:border-[#FFD166]">Umbenennen</button>
+                          <button data-ask-delete-song="${escapeHtml(song.id)}" class="rounded-lg border border-red-400/40 bg-[#17120E] px-3 py-1.5 text-xs font-semibold text-red-200 hover:bg-red-950/60">Löschen</button>
+                        </div>`
+                    : ''
+                }
               </div>
             </div>
 
-            <!-- Master-Deck Audio Player -->
-            <div class="rounded-xl border-2 border-[#FFD166]/45 bg-gradient-to-br from-[#251C14] via-[#19120D] to-[#120D09] p-5 shadow-xl sm:p-6">
-              <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#F2C879]/20 pb-3">
-                <p class="text-xs font-bold uppercase tracking-wider text-[#FFD166]">
-                  ${isPlayingNewest ? 'Master-Deck · Aktueller Track' : 'Master-Deck · Ausgewählter Track'}
-                </p>
+            <!-- Einziger Audioplayer (Standard: Demo-Pilotspur, ausklappbar für Instrument-Spuren & Takes) -->
+            <section class="rounded-xl border-2 border-[#FFD166]/45 bg-gradient-to-br from-[#251C14] via-[#19120D] to-[#120D09] p-5 shadow-xl sm:p-6">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <p class="text-xs font-bold uppercase tracking-wider text-[#FFD166]">
+                    ${activeMeta ? escapeHtml(activeMeta.categoryLabel) : 'Demo-Pilotspur'}
+                  </p>
+                  <p class="mt-0.5 truncate font-display text-xl font-bold text-[#FFF8EE]">
+                    ${activeMeta ? escapeHtml(activeMeta.displayName) : 'Noch keine Pilotspur hochgeladen'}
+                  </p>
+                </div>
                 ${
-                  !isPlayingNewest && newestTrack
-                    ? `<button data-play-audio="${escapeHtml(newestTrack.id)}" class="text-xs font-semibold text-[#FFD166] hover:underline">Zurück zum neuesten Mix</button>`
+                  !isPlayingDefault && defaultDemo
+                    ? `<button type="button" data-play-audio="${escapeHtml(defaultDemo.id)}"
+                        class="rounded-lg border border-[#FFD166]/50 bg-[#0B0807] px-3 py-1.5 text-xs font-semibold text-[#FFD166] hover:bg-[#231B15]">
+                        Zurück zur Demo-Pilotspur
+                      </button>`
                     : ''
                 }
               </div>
 
-              <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <p class="font-display text-xl font-bold text-[#FFF8EE]">
-                    ${activeAudio ? escapeHtml(activeAudio.file_name) : 'Noch kein Audio-Track hochgeladen'}
-                  </p>
-                  <p class="mt-0.5 text-xs text-[#D4C4B0]">
-                    ${
-                      activeAudio
-                        ? escapeHtml(formatFileTypeLabel(activeAudio.file_type)) + ' · ' + escapeHtml(memberName(activeAudio.uploaded_by))
-                        : 'Lade unten einen Mix, Stem, eine Pilotspur oder einen Take hoch.'
-                    }
-                  </p>
-                </div>
-                <div class="flex flex-wrap items-center gap-2">
-                  ${
-                    activeAudio
-                      ? `<button data-play-audio="${escapeHtml(activeAudio.id)}" class="rounded-lg bg-[#F07828] px-4 py-2 text-xs font-bold text-[#090706] hover:bg-[#FF8E42]">Abspielen</button>
-                         <button data-download-audio="${escapeHtml(activeAudio.id)}" class="rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3 py-2 text-xs font-semibold text-[#FFF8EE] hover:border-[#FFD166]">Download</button>`
-                      : ''
-                  }
-                  <button id="capture-player-time" class="rounded-lg border border-[#FFD166]/60 bg-[#0B0807] px-3.5 py-2 text-xs font-semibold text-[#FFD166] hover:bg-[#231B15]">
-                    Aktuelle Zeit in Kommentar
-                  </button>
-                </div>
-              </div>
               ${
                 state.audioError
                   ? `<p class="mt-3 rounded-lg border border-red-400/50 bg-red-950/60 px-3 py-2 text-xs text-red-100">${escapeHtml(state.audioError)}</p>`
                   : ''
               }
-              <audio id="studio-audio-el" controls ${state.activePlayUrl ? `src="${escapeHtml(state.activePlayUrl)}"` : ''} class="mt-4 w-full"></audio>
-            </div>
 
-            <!-- Songstruktur (Minimalistisch & Groß) -->
+              <div id="audio-player-slot" class="mt-3"></div>
+
+              <div class="mt-3 flex items-center justify-between">
+                <button id="toggle-tracks-drawer" type="button"
+                  class="inline-flex items-center gap-2 rounded-lg border border-[#F2C879]/30 bg-[#0B0807] px-3.5 py-2 text-xs font-semibold text-[#FFF8EE] hover:border-[#FFD166] hover:text-[#FFD166]">
+                  <span>${state.tracksDrawerOpen ? '▴' : '▾'}</span>
+                  <span>
+                    ${
+                      state.tracksDrawerOpen
+                        ? 'Pilotspuren & Takes einklappen'
+                        : 'Pilotspuren & Takes ausklappen' + (state.audioFiles.length > 0 ? ' (' + state.audioFiles.length + ')' : '')
+                    }
+                  </span>
+                </button>
+              </div>
+
+              ${state.tracksDrawerOpen ? renderTracksDrawer() : ''}
+            </section>
+
+            <!-- Unten: Nur noch die Songstruktur -->
             ${renderStructureSection()}
-
-            <div class="grid grid-cols-1 gap-8 lg:grid-cols-12">
-              <!-- Linke Spalte: Mixe & Stems + Pilotspuren -->
-              <div class="space-y-8 lg:col-span-6">
-                <section class="space-y-4">
-                  <h2 class="font-display text-xl font-bold text-[#FFF8EE]">Mixe &amp; Stems</h2>
-
-                  <div class="space-y-3 rounded-xl border border-[#F2C879]/30 bg-[#17120E] p-4">
-                    <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      <div>
-                        <label class="mb-1 block text-xs font-semibold text-[#D4C4B0]">Name (optional)</label>
-                        <input id="upload-track-name" type="text" value="${escapeHtml(state.uploadTrackName)}"
-                          placeholder="z. B. Rough Mix 2, Bass-Stem..."
-                          class="w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3 py-2 text-xs text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
-                      </div>
-                      <div>
-                        <label class="mb-1 block text-xs font-semibold text-[#D4C4B0]">Kategorie</label>
-                        <select id="upload-track-type" class="w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3 py-2 text-xs font-medium text-[#FFF8EE] focus:border-[#FFD166] focus:outline-none">
-                          ${[
-                            { value: 'mix', label: 'Mix / Master' },
-                            { value: 'stem', label: 'Stem / Einzelspur' },
-                            { value: 'reference', label: 'Pilotspur' },
-                            { value: 'demo', label: 'Alternativer Take / Demo' },
-                          ]
-                            .map(
-                              (t) =>
-                                `<option value="${t.value}" ${state.uploadTrackType === t.value ? 'selected' : ''}>${t.label}</option>`
-                            )
-                            .join('')}
-                        </select>
-                      </div>
-                    </div>
-                    <input id="audio-file-input" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac,.aiff" class="hidden" />
-                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <span class="text-xs text-[#A89680]">MP3, WAV, M4A, FLAC, AIFF, OGG</span>
-                      <button id="trigger-audio-upload" type="button" ${state.uploadingAudio ? 'disabled' : ''}
-                        class="rounded-lg bg-[#F07828] px-4 py-2 text-xs font-bold text-[#090706] hover:bg-[#FF8E42] disabled:opacity-60">
-                        ${state.uploadingAudio ? 'Lädt hoch...' : 'Audio hochladen'}
-                      </button>
-                    </div>
-                    ${
-                      state.audioUploadStatus
-                        ? `<p class="rounded-lg border border-[#FFD166]/45 bg-[#0B0807] px-3 py-2 text-xs text-[#FFF8EE]">${escapeHtml(state.audioUploadStatus)}</p>`
-                        : ''
-                    }
-                  </div>
-
-                  <div class="divide-y divide-[#F2C879]/20 overflow-hidden rounded-xl border border-[#F2C879]/30 bg-[#17120E]">
-                    ${renderAudioListHtml(mainMixTracks, 'Noch keine Mixe oder Stems hochgeladen.')}
-                  </div>
-                </section>
-
-                <section class="space-y-4">
-                  <div class="flex items-center justify-between gap-2">
-                    <h2 class="font-display text-xl font-bold text-[#FFF8EE]">Pilotspuren</h2>
-                    <button type="button" data-quick-upload="reference" ${state.uploadingAudio ? 'disabled' : ''}
-                      class="whitespace-nowrap rounded-lg border border-[#F2C879]/35 bg-[#17120E] px-3 py-1.5 text-xs font-semibold text-[#FFD166] hover:border-[#FFD166] disabled:opacity-60">
-                      + Pilotspur
-                    </button>
-                  </div>
-                  <div class="divide-y divide-[#F2C879]/20 overflow-hidden rounded-xl border border-[#F2C879]/30 bg-[#17120E]">
-                    ${renderAudioListHtml(pilotTracks, 'Noch keine Pilotspuren hochgeladen.')}
-                  </div>
-                </section>
-              </div>
-
-              <!-- Rechte Spalte: Alternative Takes & Ideen + Kommentare -->
-              <div class="space-y-8 lg:col-span-6">
-                <section class="space-y-4">
-                  <div class="flex items-center justify-between gap-2">
-                    <h2 class="font-display text-xl font-bold text-[#FFF8EE]">Alternative Takes &amp; Ideen</h2>
-                    <button type="button" data-quick-upload="demo" ${state.uploadingAudio ? 'disabled' : ''}
-                      class="whitespace-nowrap rounded-lg border border-[#F2C879]/35 bg-[#17120E] px-3 py-1.5 text-xs font-semibold text-[#FFD166] hover:border-[#FFD166] disabled:opacity-60">
-                      + Take hochladen
-                    </button>
-                  </div>
-
-                  ${
-                    altTracks.length > 0
-                      ? `<div class="divide-y divide-[#F2C879]/20 overflow-hidden rounded-xl border border-[#F2C879]/30 bg-[#17120E]">
-                          ${renderAudioListHtml(altTracks, '')}
-                        </div>`
-                      : ''
-                  }
-
-                  <form id="new-idea-form" class="space-y-3 rounded-xl border border-[#F2C879]/30 bg-[#17120E] p-4">
-                    <input id="idea-title-input" type="text" required placeholder="Idee / Notiz (z. B. Alternativer Bridge-Groove)"
-                      class="w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3 py-2 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
-                    <textarea id="idea-desc-input" rows="2" placeholder="Details, Textzeilen oder Akkorde..."
-                      class="w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3 py-2 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none"></textarea>
-                    <div class="flex justify-end">
-                      <button type="submit" class="rounded-lg bg-[#F07828] px-4 py-1.5 text-xs font-bold text-[#090706] hover:bg-[#FF8E42]">Idee speichern</button>
-                    </div>
-                  </form>
-
-                  <div class="divide-y divide-[#F2C879]/20 overflow-hidden rounded-xl border border-[#F2C879]/30 bg-[#17120E]">
-                    ${
-                      regularIdeas.length === 0
-                        ? `<p class="p-5 text-center text-sm text-[#D4C4B0]">Noch keine Ideen notiert.</p>`
-                        : regularIdeas
-                            .map(
-                              (idea) => `
-                            <div class="px-4 py-3.5">
-                              <div class="flex items-start justify-between gap-2">
-                                <div>
-                                  <h3 class="text-sm font-bold text-[#FFF8EE]">${escapeHtml(idea.title)}</h3>
-                                  <p class="text-xs text-[#A89680]">${escapeHtml(memberName(idea.user_id))} · ${escapeHtml(formatDateTime(idea.created_at))}</p>
-                                </div>
-                                <button data-delete-idea="${escapeHtml(idea.id)}" class="text-xs font-medium text-red-200 hover:underline">Löschen</button>
-                              </div>
-                              ${
-                                idea.description
-                                  ? `<p class="mt-2 whitespace-pre-wrap text-sm text-[#D4C4B0]">${escapeHtml(idea.description)}</p>`
-                                  : ''
-                              }
-                            </div>
-                          `
-                            )
-                            .join('')
-                    }
-                  </div>
-                </section>
-
-                <section class="space-y-4">
-                  <div class="flex flex-wrap items-center justify-between gap-2">
-                    <h2 class="font-display text-xl font-bold text-[#FFF8EE]">Kommentare &amp; Zeitmarken</h2>
-                    <div class="flex gap-1 rounded-lg border border-[#F2C879]/30 bg-[#17120E] p-1 text-xs">
-                      <button data-comment-filter="all" class="rounded px-2.5 py-1 font-medium ${state.commentFilter === 'all' ? 'bg-[#2B2017] text-[#FFD166]' : 'text-[#D4C4B0]'}">Alle</button>
-                      <button data-comment-filter="timed" class="rounded px-2.5 py-1 font-medium ${state.commentFilter === 'timed' ? 'bg-[#2B2017] text-[#FFD166]' : 'text-[#D4C4B0]'}">Zeitbezogen</button>
-                      <button data-comment-filter="general" class="rounded px-2.5 py-1 font-medium ${state.commentFilter === 'general' ? 'bg-[#2B2017] text-[#FFD166]' : 'text-[#D4C4B0]'}">Allgemein</button>
-                    </div>
-                  </div>
-
-                  <form id="new-comment-form" class="space-y-3 rounded-xl border border-[#F2C879]/30 bg-[#17120E] p-4">
-                    <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span class="text-[#D4C4B0]">
-                        Kommentieren als <strong class="font-bold text-[#FFD166]">${escapeHtml(memberName(state.session.user.id))}</strong>
-                      </span>
-                      <button type="button" data-open-profile-edit class="font-medium text-[#D4C4B0] underline decoration-[#F2C879]/40 underline-offset-2 hover:text-[#FFD166]">
-                        Profilname ändern
-                      </button>
-                    </div>
-                    <textarea id="comment-body-input" rows="2" required placeholder="Kommentar oder Mix-Feedback..."
-                      class="w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3 py-2 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none"></textarea>
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                      <input id="comment-time-input" type="text" placeholder="Zeit z. B. 01:24"
-                        class="font-mono-tabular w-36 rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3 py-1.5 text-xs text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
-                      <button type="submit" class="rounded-lg bg-[#F07828] px-4 py-1.5 text-xs font-bold text-[#090706] hover:bg-[#FF8E42]">Senden</button>
-                    </div>
-                  </form>
-
-                  <div class="divide-y divide-[#F2C879]/20 overflow-hidden rounded-xl border border-[#F2C879]/30 bg-[#17120E]">
-                    ${
-                      filteredComments.length === 0
-                        ? `<p class="p-5 text-center text-sm text-[#D4C4B0]">Noch keine Kommentare.</p>`
-                        : filteredComments
-                            .map(
-                              (c) => `
-                            <div class="px-4 py-3.5">
-                              <div class="flex items-center justify-between gap-2 text-xs">
-                                <div class="flex flex-wrap items-center gap-2">
-                                  <span class="text-sm font-bold text-[#FFF8EE]">${escapeHtml(memberName(c.user_id))}</span>
-                                  ${
-                                    c.timestamp_seconds !== null
-                                      ? `<button type="button" data-seek-sec="${escapeHtml(c.timestamp_seconds)}" class="font-mono-tabular cursor-pointer rounded-md border border-[#FFD166]/60 bg-[#261D14] px-2 py-0.5 font-semibold text-[#FFD166] hover:bg-[#FFD166] hover:text-[#090706]">▶ ${formatTimecode(c.timestamp_seconds)}</button>`
-                                      : ''
-                                  }
-                                  <span class="text-[#A89680]">${escapeHtml(formatDateTime(c.created_at))}</span>
-                                </div>
-                                <button data-delete-comment="${escapeHtml(c.id)}" class="text-xs font-medium text-red-200 hover:underline">Löschen</button>
-                              </div>
-                              <p class="mt-1.5 whitespace-pre-wrap text-sm text-[#FFF8EE]">${escapeHtml(c.body)}</p>
-                            </div>
-                          `
-                            )
-                            .join('')
-                    }
-                  </div>
-                </section>
-              </div>
-            </div>
           </div>
         `;
       }
@@ -1455,54 +1424,16 @@
         return `
           <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
             <div class="w-full max-w-md rounded-xl border border-[#F2C879]/35 bg-[#17120E] p-6 shadow-2xl">
-              <h2 class="font-display text-xl font-bold text-[#FFF8EE]">${editSong ? 'Song bearbeiten' : 'Neuen Song anlegen'}</h2>
+              <h2 class="font-display text-xl font-bold text-[#FFF8EE]">${editSong ? 'Song umbenennen' : 'Neuen Song anlegen'}</h2>
               <form id="song-modal-form" class="mt-5 space-y-4">
                 <div>
                   <label class="block text-sm font-semibold text-[#FFF8EE]">Songtitel</label>
                   <input id="modal-song-title" type="text" required value="${editSong ? escapeHtml(editSong.title) : ''}"
                     class="mt-1.5 w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3.5 py-2.5 text-sm text-[#FFF8EE] focus:border-[#FFD166] focus:outline-none" />
                 </div>
-                <div>
-                  <label class="block text-sm font-semibold text-[#FFF8EE]">Status</label>
-                  <select id="modal-song-status" class="mt-1.5 w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3.5 py-2.5 text-sm text-[#FFF8EE] focus:border-[#FFD166] focus:outline-none">
-                    ${['Demo', 'In Arbeit', 'Mix', 'Master', 'Final']
-                      .map((s) => `<option value="${s}" ${editSong && editSong.status === s ? 'selected' : ''}>${s}</option>`)
-                      .join('')}
-                  </select>
-                </div>
                 <div class="flex justify-end gap-3 pt-2">
                   <button type="button" id="close-song-modal" class="rounded-lg border border-[#F2C879]/30 px-4 py-2 text-sm font-medium text-[#FFF8EE]">Abbrechen</button>
                   <button type="submit" class="rounded-lg bg-[#F07828] px-4 py-2 text-sm font-bold text-[#090706]">Speichern</button>
-                </div>
-              </form>
-            </div>
-          </div>
-        `;
-      }
-
-      function renderProfileModal() {
-        if (!state.editingProfileName) return '';
-        return `
-          <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-            <div class="w-full max-w-sm rounded-xl border border-[#F2C879]/35 bg-[#17120E] p-6 shadow-2xl">
-              <h2 class="font-display text-xl font-bold text-[#FFF8EE]">Profilname festlegen</h2>
-              <p class="mt-1 text-xs text-[#D4C4B0]">Dieser Name wird bei deinen Kommentaren, Songs und Tracks angezeigt.</p>
-              ${
-                state.profileNameError
-                  ? `<div class="mt-3 rounded-lg border border-red-400/50 bg-red-950/60 p-2.5 text-xs text-red-100">${escapeHtml(state.profileNameError)}</div>`
-                  : ''
-              }
-              <form id="profile-modal-form" class="mt-4 space-y-4">
-                <div>
-                  <label class="block text-xs font-semibold text-[#FFF8EE]">Dein Name</label>
-                  <input id="modal-profile-name" type="text" required value="${escapeHtml(state.profileNameInput)}" placeholder="z. B. Julius"
-                    class="mt-1.5 w-full rounded-lg border border-[#F2C879]/35 bg-[#0B0807] px-3.5 py-2.5 text-sm text-[#FFF8EE] placeholder-[#A89680] focus:border-[#FFD166] focus:outline-none" />
-                </div>
-                <div class="flex justify-end gap-2.5">
-                  <button type="button" id="close-profile-modal" class="rounded-lg border border-[#F2C879]/30 px-3.5 py-2 text-xs font-medium text-[#FFF8EE]">Abbrechen</button>
-                  <button type="submit" ${state.profileNameSaving ? 'disabled' : ''} class="rounded-lg bg-[#F07828] px-4 py-2 text-xs font-bold text-[#090706] disabled:opacity-60">
-                    ${state.profileNameSaving ? 'Speichert...' : 'Speichern'}
-                  </button>
                 </div>
               </form>
             </div>
@@ -1518,40 +1449,57 @@
           root.innerHTML = `<div class="flex min-h-screen items-center justify-center text-sm text-[#D4C4B0]">Studio wird geladen...</div>`;
           return;
         }
-        if (!state.session) {
+
+        if (!state.session && !state.guestMode) {
           root.innerHTML = renderLogin();
           bindEvents();
           return;
         }
-        if (!state.membershipChecked) {
-          root.innerHTML = `<div class="flex min-h-screen items-center justify-center text-sm text-[#D4C4B0]">Mitgliedschaft wird geprüft...</div>`;
+
+        if (!state.guestMode && !state.membershipChecked) {
+          root.innerHTML = `<div class="flex min-h-screen items-center justify-center text-sm text-[#D4C4B0]">Zugang wird geprüft...</div>`;
           return;
         }
-        if (!state.band) {
+
+        if (!state.guestMode && !state.band) {
           root.innerHTML = renderNoAccess();
           bindEvents();
           return;
         }
 
+        // Audioelement zwischen Renders erhalten, damit Wiedergabe beim Ausklappen/Struktur-Bearbeiten nicht abbricht
+        const existingAudioEl =
+          state.view === 'song' && state.renderedSongId === state.selectedSongId
+            ? document.getElementById('studio-audio-el')
+            : null;
+        const wasPlaying = Boolean(existingAudioEl && !existingAudioEl.paused);
+        if (existingAudioEl && existingAudioEl.parentNode) {
+          existingAudioEl.parentNode.removeChild(existingAudioEl);
+        }
+
         const content = state.view === 'song' ? renderSongDetailView() : renderSongsView();
+        state.renderedSongId = state.view === 'song' ? state.selectedSongId : null;
+
+        const roleLabel = isAdmin() ? 'Admin · ' + getCurrentAudioTitle() : 'Gast';
 
         root.innerHTML = `
           <div class="min-h-screen pb-14">
             <header class="sticky top-0 z-30 border-b border-[#F2C879]/25 bg-[#090706]/95 backdrop-blur-md">
-              <div class="mx-auto flex max-w-6xl items-center justify-between gap-6 px-4 py-3.5 sm:px-6">
+              <div class="mx-auto flex max-w-4xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
                 <button data-nav="songs" class="whitespace-nowrap font-display text-lg font-bold text-[#FFF8EE] hover:text-[#FFD166] sm:text-xl">
-                  ${escapeHtml(state.band.name || 'The Funk Messengers')}
+                  ${escapeHtml((state.band && state.band.name) || 'The Funk Messengers')}
                 </button>
                 <div class="flex items-center gap-3">
-                  <button type="button" data-open-profile-edit title="Profilname ändern"
-                    class="rounded-lg border border-[#F2C879]/25 bg-[#17120E] px-2.5 py-1.5 text-xs font-semibold text-[#FFD166] hover:border-[#FFD166]">
-                    ${escapeHtml(memberName(state.session.user.id))}
+                  <span class="rounded-md border border-[#F2C879]/25 bg-[#17120E] px-2.5 py-1 text-xs font-semibold text-[#FFD166]">
+                    ${escapeHtml(roleLabel)}
+                  </span>
+                  <button id="logout-btn" class="rounded-lg border border-[#F2C879]/30 bg-[#17120E] px-3 py-1.5 text-xs font-medium text-[#FFF8EE] hover:border-[#FFD166]">
+                    ${state.guestMode ? 'Zum Login' : 'Abmelden'}
                   </button>
-                  <button id="logout-btn" class="rounded-lg border border-[#F2C879]/30 bg-[#17120E] px-3 py-1.5 text-xs font-medium text-[#FFF8EE] hover:border-[#FFD166]">Abmelden</button>
                 </div>
               </div>
             </header>
-            <main class="mx-auto max-w-6xl px-4 pt-8 sm:px-6">
+            <main class="mx-auto max-w-4xl px-4 pt-8 sm:px-6">
               ${
                 state.error
                   ? `<div class="mb-6 rounded-lg border border-red-400/50 bg-red-950/60 p-3.5 text-sm text-red-100">${escapeHtml(state.error)}</div>`
@@ -1561,90 +1509,110 @@
             </main>
           </div>
           ${renderSongModal()}
-          ${renderProfileModal()}
         `;
+
+        if (state.view === 'song') {
+          const slot = document.getElementById('audio-player-slot');
+          if (slot) {
+            if (existingAudioEl) {
+              if (state.activePlayUrl && existingAudioEl.src !== state.activePlayUrl) {
+                existingAudioEl.src = state.activePlayUrl;
+              } else if (!state.activePlayUrl && existingAudioEl.hasAttribute('src')) {
+                existingAudioEl.removeAttribute('src');
+                existingAudioEl.load();
+              }
+              slot.appendChild(existingAudioEl);
+              if (wasPlaying) {
+                existingAudioEl.play().catch(() => {});
+              }
+            } else {
+              const audioEl = document.createElement('audio');
+              audioEl.id = 'studio-audio-el';
+              audioEl.controls = true;
+              audioEl.preload = 'metadata';
+              audioEl.className = 'w-full';
+              if (state.activePlayUrl) {
+                audioEl.src = state.activePlayUrl;
+              }
+              slot.appendChild(audioEl);
+            }
+          }
+        }
 
         bindEvents();
       }
 
       function bindEvents() {
-        document.querySelectorAll('[data-quick-name]').forEach((btn) => {
+        document.querySelectorAll('[data-login-tab]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            handleNameLogin(btn.getAttribute('data-quick-name'));
-          });
-        });
-
-        const nameLoginForm = document.getElementById('name-login-form');
-        if (nameLoginForm) {
-          nameLoginForm.addEventListener('submit', (e) => {
-            e.preventDefault();
-            const inp = document.getElementById('login-name-input');
-            if (inp) handleNameLogin(inp.value);
-          });
-        }
-
-        const toggleLoginMode = document.getElementById('toggle-login-mode');
-        if (toggleLoginMode) {
-          toggleLoginMode.addEventListener('click', () => {
-            state.loginMode = state.loginMode === 'name' ? 'email' : 'name';
+            state.loginTab = btn.getAttribute('data-login-tab') || 'admin';
             state.error = null;
             render();
           });
-        }
+        });
 
-        const loginForm = document.getElementById('login-form');
-        if (loginForm) {
-          loginForm.addEventListener('submit', async (e) => {
+        const adminLoginForm = document.getElementById('admin-login-form');
+        if (adminLoginForm) {
+          adminLoginForm.addEventListener('submit', async (e) => {
             e.preventDefault();
             if (!sb) return;
             state.error = null;
-            const email = document.getElementById('login-email').value.trim();
-            const password = document.getElementById('login-password').value;
+            state.loginLoading = true;
+            const email = document.getElementById('admin-email').value.trim();
+            const password = document.getElementById('admin-password').value;
+            render();
+
+            try {
+              localStorage.setItem('tfm_access_mode', 'admin');
+              localStorage.removeItem('tfm_guest_mode');
+            } catch {}
+            state.guestMode = false;
+            state.accessMode = 'admin';
+
             const { error } = await sb.auth.signInWithPassword({ email, password });
+            state.loginLoading = false;
             if (error) {
-              state.error = 'Anmeldung fehlgeschlagen. Bitte Zugangsdaten prüfen.';
+              state.error = 'Anmeldung fehlgeschlagen. Bitte E-Mail und Passwort prüfen.';
               render();
             }
           });
         }
 
-        const logoutBtn = document.getElementById('logout-btn');
-        if (logoutBtn) {
-          logoutBtn.addEventListener('click', async () => {
-            if (sb) await sb.auth.signOut();
-          });
-        }
-
-        document.querySelectorAll('[data-open-profile-edit]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            state.editingProfileName = true;
-            state.profileNameError = null;
-            state.profileNameInput = memberName(state.session.user.id);
+        const guestLoginForm = document.getElementById('guest-login-form');
+        if (guestLoginForm) {
+          guestLoginForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!sb) return;
+            state.error = null;
+            state.loginLoading = true;
+            const email = document.getElementById('guest-email').value.trim();
+            const password = document.getElementById('guest-password').value;
             render();
-            const inp = document.getElementById('modal-profile-name');
-            if (inp) {
-              inp.focus();
-              inp.select();
+
+            try {
+              localStorage.setItem('tfm_access_mode', 'guest');
+              localStorage.removeItem('tfm_guest_mode');
+            } catch {}
+            state.guestMode = false;
+            state.accessMode = 'guest';
+
+            const { error } = await sb.auth.signInWithPassword({ email, password });
+            state.loginLoading = false;
+            if (error) {
+              state.error = 'Gast-Anmeldung fehlgeschlagen. Bitte Zugangsdaten prüfen.';
+              render();
             }
           });
-        });
-
-        const closeProfileModal = document.getElementById('close-profile-modal');
-        if (closeProfileModal) {
-          closeProfileModal.addEventListener('click', () => {
-            state.editingProfileName = false;
-            state.profileNameError = null;
-            render();
-          });
         }
 
-        const profileModalForm = document.getElementById('profile-modal-form');
-        if (profileModalForm) {
-          profileModalForm.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const inp = document.getElementById('modal-profile-name');
-            if (inp) await saveProfileName(inp.value);
-          });
+        const enterGuestBtn = document.getElementById('enter-guest-direct');
+        if (enterGuestBtn) {
+          enterGuestBtn.addEventListener('click', () => enterGuestMode());
+        }
+
+        const logoutBtn = document.getElementById('logout-btn');
+        if (logoutBtn) {
+          logoutBtn.addEventListener('click', () => exitToLogin());
         }
 
         document.querySelectorAll('[data-nav]').forEach((btn) => {
@@ -1688,21 +1656,20 @@
         if (modalForm) {
           modalForm.addEventListener('submit', async (e) => {
             e.preventDefault();
-            if (!sb || !state.band) return;
+            if (!sb || !state.band || !isAdmin()) return;
             const title = document.getElementById('modal-song-title').value.trim();
-            const status = document.getElementById('modal-song-status').value;
             if (!title) return;
             const now = new Date().toISOString();
 
             if (state.songModal.mode === 'edit') {
               await sb
                 .from('songs')
-                .update({ title, status, updated_at: now })
+                .update({ title, updated_at: now })
                 .eq('id', state.songModal.song.id);
               state.songModal = null;
               await loadSongs();
               if (state.view === 'song' && state.selectedSongId) {
-                await loadSongDetail(state.selectedSongId);
+                await loadSongDetail(state.selectedSongId, true);
               }
             } else {
               const { data } = await sb
@@ -1710,7 +1677,7 @@
                 .insert({
                   band_id: state.band.id,
                   title,
-                  status,
+                  status: 'In Arbeit',
                   created_by: state.session.user.id,
                   updated_at: now,
                 })
@@ -1725,9 +1692,7 @@
 
         document.querySelectorAll('[data-open-song]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            state.activeAudioId = null;
-            state.activePlayUrl = null;
-            state.structureEditing = false;
+            state.confirmDeleteSongId = null;
             loadSongDetail(btn.getAttribute('data-open-song'));
           });
         });
@@ -1743,11 +1708,27 @@
           });
         });
 
-        document.querySelectorAll('[data-delete-song]').forEach((btn) => {
+        document.querySelectorAll('[data-ask-delete-song]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.confirmDeleteSongId = btn.getAttribute('data-ask-delete-song');
+            render();
+          });
+        });
+
+        const cancelDelSong = document.getElementById('cancel-delete-song');
+        if (cancelDelSong) {
+          cancelDelSong.addEventListener('click', () => {
+            state.confirmDeleteSongId = null;
+            render();
+          });
+        }
+
+        document.querySelectorAll('[data-confirm-delete-song]').forEach((btn) => {
           btn.addEventListener('click', async () => {
-            if (!sb) return;
-            const id = btn.getAttribute('data-delete-song');
+            if (!sb || !isAdmin()) return;
+            const id = btn.getAttribute('data-confirm-delete-song');
             await sb.from('songs').delete().eq('id', id);
+            state.confirmDeleteSongId = null;
             if (state.view === 'song' && state.selectedSongId === id) {
               state.view = 'songs';
               state.selectedSongId = null;
@@ -1760,7 +1741,156 @@
         if (backBtn) {
           backBtn.addEventListener('click', () => {
             state.view = 'songs';
+            state.confirmDeleteSongId = null;
             render();
+          });
+        }
+
+        // Audioplayer & Ausklappbares Spuren/Takes-Menü
+        const toggleDrawerBtn = document.getElementById('toggle-tracks-drawer');
+        if (toggleDrawerBtn) {
+          toggleDrawerBtn.addEventListener('click', () => {
+            state.tracksDrawerOpen = !state.tracksDrawerOpen;
+            render();
+          });
+        }
+
+        document.querySelectorAll('[data-track-filter]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.trackCategoryFilter = btn.getAttribute('data-track-filter') || 'all';
+            render();
+          });
+        });
+
+        document.querySelectorAll('[data-play-audio]').forEach((btn) => {
+          btn.addEventListener('click', () => requestAudioPlay(btn.getAttribute('data-play-audio')));
+        });
+
+        document.querySelectorAll('[data-download-audio]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-download-audio');
+            const item = state.audioFiles.find((a) => a.id === id);
+            handleAudioDownload(id, item ? item.file_name : 'audio', item ? item.file_key : '');
+          });
+        });
+
+        document.querySelectorAll('[data-ask-delete-audio]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.confirmDeleteAudioId = btn.getAttribute('data-ask-delete-audio');
+            render();
+          });
+        });
+
+        const cancelDelAudio = document.getElementById('cancel-delete-audio');
+        if (cancelDelAudio) {
+          cancelDelAudio.addEventListener('click', () => {
+            state.confirmDeleteAudioId = null;
+            render();
+          });
+        }
+
+        document.querySelectorAll('[data-confirm-delete-audio]').forEach((btn) => {
+          btn.addEventListener('click', () =>
+            handleAudioDelete(btn.getAttribute('data-confirm-delete-audio'))
+          );
+        });
+
+        document.querySelectorAll('[data-edit-audio]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-edit-audio');
+            const item = state.audioFiles.find((a) => a.id === id);
+            if (item) {
+              const meta = parseTrackMeta(item);
+              state.editingAudioId = id;
+              state.editAudioName = meta.displayName;
+              state.editAudioType =
+                item.file_type === 'mix' ? 'reference' : item.file_type || 'reference';
+              state.editAudioInstrument = meta.instrument || 'Gesamt';
+              render();
+              const inp = document.getElementById('edit-audio-name-input');
+              if (inp) inp.focus();
+            }
+          });
+        });
+
+        const editAudioNameEl = document.getElementById('edit-audio-name-input');
+        if (editAudioNameEl) {
+          editAudioNameEl.addEventListener('input', (e) => {
+            state.editAudioName = e.target.value;
+          });
+        }
+
+        const editAudioTypeEl = document.getElementById('edit-audio-type-select');
+        if (editAudioTypeEl) {
+          editAudioTypeEl.addEventListener('change', (e) => {
+            state.editAudioType = e.target.value;
+            if (state.editAudioType === 'stem' && state.editAudioInstrument === 'Gesamt') {
+              state.editAudioInstrument = 'Schlagzeug';
+            }
+            render();
+          });
+        }
+
+        const editAudioInstEl = document.getElementById('edit-audio-inst-select');
+        if (editAudioInstEl) {
+          editAudioInstEl.addEventListener('change', (e) => {
+            state.editAudioInstrument = e.target.value;
+          });
+        }
+
+        const cancelEditAudio = document.getElementById('cancel-edit-audio');
+        if (cancelEditAudio) {
+          cancelEditAudio.addEventListener('click', () => {
+            state.editingAudioId = null;
+            render();
+          });
+        }
+
+        document.querySelectorAll('[data-edit-audio-form]').forEach((form) => {
+          form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            handleAudioEditSave(form.getAttribute('data-edit-audio-form'));
+          });
+        });
+
+        const uploadTypeEl = document.getElementById('upload-track-type');
+        if (uploadTypeEl) {
+          uploadTypeEl.addEventListener('change', (e) => {
+            state.uploadTrackType = e.target.value;
+            if (state.uploadTrackType === 'stem' && state.uploadInstrument === 'Gesamt') {
+              state.uploadInstrument = 'Schlagzeug';
+            }
+            render();
+          });
+        }
+
+        const uploadInstEl = document.getElementById('upload-track-instrument');
+        if (uploadInstEl) {
+          uploadInstEl.addEventListener('change', (e) => {
+            state.uploadInstrument = e.target.value;
+          });
+        }
+
+        const uploadNameEl = document.getElementById('upload-track-name');
+        if (uploadNameEl) {
+          uploadNameEl.addEventListener('input', (e) => {
+            state.uploadTrackName = e.target.value;
+          });
+        }
+
+        const audioFileInput = document.getElementById('audio-file-input');
+        if (audioFileInput) {
+          audioFileInput.addEventListener('change', (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (file) handleAudioUpload(file);
+          });
+        }
+
+        const triggerUploadBtn = document.getElementById('trigger-audio-upload');
+        if (triggerUploadBtn) {
+          triggerUploadBtn.addEventListener('click', () => {
+            const input = document.getElementById('audio-file-input');
+            if (input) input.click();
           });
         }
 
@@ -1796,7 +1926,7 @@
         const saveStructBtn = document.getElementById('save-structure-btn');
         if (saveStructBtn) {
           saveStructBtn.addEventListener('click', async () => {
-            if (!sb || !state.songDetail) return;
+            if (!sb || !state.songDetail || !isAdmin()) return;
             const payload = JSON.stringify({
               pattern: state.structurePattern.trim().toUpperCase(),
               legend: state.structureLegend,
@@ -1813,187 +1943,13 @@
             }
             state.structureSavedMsg = true;
             state.structureEditing = false;
-            await loadSongDetail(state.songDetail.id);
+            await loadSongDetail(state.songDetail.id, true);
             setTimeout(() => {
               state.structureSavedMsg = false;
               render();
             }, 2000);
           });
         }
-
-        // Audio Events
-        document.querySelectorAll('[data-play-audio]').forEach((btn) => {
-          btn.addEventListener('click', () => requestAudioPlay(btn.getAttribute('data-play-audio')));
-        });
-
-        document.querySelectorAll('[data-download-audio]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const id = btn.getAttribute('data-download-audio');
-            const item = state.audioFiles.find((a) => a.id === id);
-            handleAudioDownload(id, item ? item.file_name : 'audio', item ? item.file_key : '');
-          });
-        });
-
-        document.querySelectorAll('[data-delete-audio]').forEach((btn) => {
-          btn.addEventListener('click', () =>
-            handleAudioDelete(btn.getAttribute('data-delete-audio'))
-          );
-        });
-
-        document.querySelectorAll('[data-rename-audio]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const id = btn.getAttribute('data-rename-audio');
-            const item = state.audioFiles.find((a) => a.id === id);
-            if (item) {
-              state.renamingAudioId = id;
-              state.renameAudioValue = item.file_name || '';
-              render();
-              const inp = document.getElementById('rename-audio-input');
-              if (inp) inp.focus();
-            }
-          });
-        });
-
-        const renameInput = document.getElementById('rename-audio-input');
-        if (renameInput) {
-          renameInput.addEventListener('input', (e) => {
-            state.renameAudioValue = e.target.value;
-          });
-        }
-
-        const cancelRename = document.getElementById('cancel-rename-audio');
-        if (cancelRename) {
-          cancelRename.addEventListener('click', () => {
-            state.renamingAudioId = null;
-            state.renameAudioValue = '';
-            render();
-          });
-        }
-
-        document.querySelectorAll('[data-rename-form]').forEach((form) => {
-          form.addEventListener('submit', (e) => {
-            e.preventDefault();
-            handleAudioRenameSave(form.getAttribute('data-rename-form'));
-          });
-        });
-
-        const uploadNameEl = document.getElementById('upload-track-name');
-        if (uploadNameEl) {
-          uploadNameEl.addEventListener('input', (e) => {
-            state.uploadTrackName = e.target.value;
-          });
-        }
-
-        const uploadTypeEl = document.getElementById('upload-track-type');
-        if (uploadTypeEl) {
-          uploadTypeEl.addEventListener('change', (e) => {
-            state.uploadTrackType = e.target.value;
-          });
-        }
-
-        const audioFileInput = document.getElementById('audio-file-input');
-        if (audioFileInput) {
-          audioFileInput.addEventListener('change', (e) => {
-            const file = e.target.files && e.target.files[0];
-            if (file) handleAudioUpload(file);
-          });
-        }
-
-        const triggerUploadBtn = document.getElementById('trigger-audio-upload');
-        if (triggerUploadBtn) {
-          triggerUploadBtn.addEventListener('click', () => {
-            const input = document.getElementById('audio-file-input');
-            if (input) input.click();
-          });
-        }
-
-        document.querySelectorAll('[data-quick-upload]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            state.uploadTrackType = btn.getAttribute('data-quick-upload') || 'mix';
-            render();
-            const input = document.getElementById('audio-file-input');
-            if (input) input.click();
-          });
-        });
-
-        const captureBtn = document.getElementById('capture-player-time');
-        if (captureBtn) {
-          captureBtn.addEventListener('click', () => {
-            const audioEl = document.getElementById('studio-audio-el');
-            const input = document.getElementById('comment-time-input');
-            if (input) {
-              input.value = formatTimecode(audioEl ? audioEl.currentTime : 0);
-              document.getElementById('comment-body-input')?.focus();
-            }
-          });
-        }
-
-        // Comments Events
-        document.querySelectorAll('[data-comment-filter]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            state.commentFilter = btn.getAttribute('data-comment-filter');
-            render();
-          });
-        });
-
-        const commentForm = document.getElementById('new-comment-form');
-        if (commentForm) {
-          commentForm.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            if (!sb || !state.songDetail) return;
-            const body = document.getElementById('comment-body-input').value.trim();
-            const timeRaw = document.getElementById('comment-time-input').value.trim();
-            if (!body) return;
-            const ts = timeRaw ? parseTimecode(timeRaw) : null;
-            await sb.from('comments').insert({
-              song_id: state.songDetail.id,
-              version_id: null,
-              user_id: state.session.user.id,
-              body,
-              timestamp_seconds: ts,
-            });
-            await loadSongDetail(state.songDetail.id);
-          });
-        }
-
-        document.querySelectorAll('[data-seek-sec]').forEach((btn) => {
-          btn.addEventListener('click', () => seekAudioTo(btn.getAttribute('data-seek-sec')));
-        });
-
-        document.querySelectorAll('[data-delete-comment]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            if (!sb || !state.songDetail) return;
-            await sb.from('comments').delete().eq('id', btn.getAttribute('data-delete-comment'));
-            await loadSongDetail(state.songDetail.id);
-          });
-        });
-
-        // Ideas Events
-        const ideaForm = document.getElementById('new-idea-form');
-        if (ideaForm) {
-          ideaForm.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            if (!sb || !state.songDetail) return;
-            const title = document.getElementById('idea-title-input').value.trim();
-            const description = document.getElementById('idea-desc-input').value.trim();
-            if (!title) return;
-            await sb.from('song_ideas').insert({
-              song_id: state.songDetail.id,
-              user_id: state.session.user.id,
-              title,
-              description,
-            });
-            await loadSongDetail(state.songDetail.id);
-          });
-        }
-
-        document.querySelectorAll('[data-delete-idea]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            if (!sb || !state.songDetail) return;
-            await sb.from('song_ideas').delete().eq('id', btn.getAttribute('data-delete-idea'));
-            await loadSongDetail(state.songDetail.id);
-          });
-        });
       }
 
       (async function init() {
@@ -2006,8 +1962,12 @@
           const { data } = await sb.auth.getSession();
           state.session = data ? data.session : null;
           state.authReady = true;
+
           if (state.session) {
+            state.guestMode = false;
             await loadMembershipAndBand();
+          } else if (state.guestMode) {
+            await loadGuestSongs();
           } else {
             render();
           }
@@ -2015,11 +1975,11 @@
           sb.auth.onAuthStateChange(async (_event, session) => {
             state.session = session;
             if (session) {
+              state.guestMode = false;
               await loadMembershipAndBand();
-            } else {
+            } else if (!state.guestMode) {
               state.band = null;
-              state.members = [];
-              state.profiles = [];
+              state.ownMember = null;
               state.songs = [];
               state.membershipChecked = false;
               render();
